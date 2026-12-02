@@ -38,6 +38,8 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -71,6 +73,24 @@ _lock = threading.Lock()
 _show_cb: Optional[Callable[[str, str], None]] = None
 _hide_cb: Optional[Callable[[], None]] = None
 _log_cb:  Optional[Callable[[str], None]] = None
+_remote_approved_action: ContextVar[str | None] = ContextVar(
+    "marklv_remote_approved_action", default=None
+)
+
+
+@contextmanager
+def remote_approval(action: str):
+    """Allow one already-confirmed remote action through this HUD gate.
+
+    The Telegram adapter collects the human approval before dispatch. This
+    scoped token lets the existing action consume that approval without also
+    requiring a second click on the desktop HUD.
+    """
+    token = _remote_approved_action.set(str(action))
+    try:
+        yield
+    finally:
+        _remote_approved_action.reset(token)
 
 
 def bind(show, hide, log=None) -> None:
@@ -94,6 +114,13 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     instruction so the assistant asks the user out loud in their own language,
     rather than reading an English string verbatim."""
     global _pending
+
+    if _remote_approved_action.get() == str(key):
+        _remote_approved_action.set(None)
+        try:
+            return run()
+        except Exception as exc:
+            return f"The confirmed action failed ({type(exc).__name__})."
 
     if _show_cb is None:
         # No interface bound (headless, or a very early call). Refuse rather

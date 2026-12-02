@@ -358,7 +358,8 @@ def _is_repeat_chunk(txt: str, buf: list) -> bool:
     joined = " ".join(buf)
     return txt in joined
 
-def _clean_transcript(text: str) -> str:    
+def _clean_transcript(text: str) -> str:
+    text = text.replace("\\r\\n", "\n").replace("\\n", "\n")
     text = _CTRL_RE.sub("", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f]", "", text)
     return text.strip()
@@ -639,11 +640,14 @@ class JarvisLive:
         self._local_coordinator = None
         self._gemini_voice = None
         self._local_history = []
-        self._local_turn_lock = None
+        self._local_turn_lock = asyncio.Lock()
         self._ollama_host = ""
         self._ollama_model = ""
+        self._active_turn_cancel: threading.Event | None = None
 
         self.ui.on_audio_device_change = self._on_audio_device_change
+        if hasattr(self.ui, "on_telegram_config_changed"):
+            self.ui.on_telegram_config_changed = self._on_telegram_config_changed
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
@@ -723,6 +727,29 @@ class JarvisLive:
         self.ui.on_wake_manual   = self._ui_wake_manual   # () -> toggle awake/asleep
         self.ui.on_wake_install  = self._ui_wake_install  # () -> (ok, msg)
 
+        # ── Optional Telegram transport over the shared Mark-LV request path ──
+        from core.request_handler import MarkLVRequestHandler
+        from core.telegram_adapter import TelegramAdapter, TelegramSettings
+        from memory.config_manager import hydrate_telegram_env
+
+        hydrate_telegram_env()
+        self._request_handler = MarkLVRequestHandler(
+            engine_provider=lambda: "Ollama" if self.is_local_mode() else "Gemini Live",
+            local_model_provider=lambda: self._current_local_model(),
+            local_coordinator_provider=lambda: self._local_coordinator,
+            local_turn_lock=self._local_turn_lock,
+            tool_declarations_provider=self._request_tool_declarations,
+            tool_executor=self._execute_request_tool,
+            system_prompt_provider=self._request_system_prompt,
+            online_generator=_gemini.call_text_turn,
+        )
+        self._telegram_adapter = TelegramAdapter(
+            TelegramSettings.from_environment(),
+            self._request_handler,
+            status_provider=self._telegram_runtime_status,
+            status_callback=self._on_telegram_status_update,
+        )
+
     # ── Wake word: state machine ─────────────────────────────────────────────
 
     def _wake_state(self) -> dict:
@@ -752,7 +779,9 @@ class JarvisLive:
             return
         self._awake = True
         self._last_user_speech = time.monotonic()   # start the auto-sleep clock now
-        if not self.ui.muted:
+        with self._speaking_lock:
+            still_speaking = self._is_speaking
+        if not self.ui.muted and not still_speaking:
             self.ui.set_state("LISTENING")
         self.ui.write_log(f"SYS: Awake — {reason}.")
 
@@ -941,13 +970,11 @@ class JarvisLive:
     def _on_text_command(self, text: str):
         if not self._loop:
             return
-        if self.is_local_mode():
+        if self.is_local_mode() or not self.session:
             asyncio.run_coroutine_threadsafe(
                 self._handle_local_text_command(text, from_ui=True),
                 self._loop
             )
-            return
-        if not self.session:
             return
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
@@ -986,91 +1013,84 @@ class JarvisLive:
             self.request_reconnect(keep_context=False, reason="switched to Gemini Live")
 
     async def _handle_local_text_command(self, text: str, speak: bool = False, from_ui: bool = False):
-        """Handle typed or spoken command in Local LLM Mode using LocalTurnCoordinator."""
+        """Handle a local text turn through MarkLVRequestHandler."""
         clean_text = str(text or "").strip()
         if not clean_text:
             return
+        print(f"[JARVIS-LOCAL] User text: {clean_text}")
+        if not from_ui:
+            self.ui.write_log(f"You: {clean_text}")
+        self._session_log.append(f"You: {clean_text}")
+        if self._dashboard:
+            asyncio.create_task(self._dashboard.broadcast({
+                "type": "log", "speaker": "user", "text": clean_text,
+                "ts": datetime.now().isoformat(),
+            }))
 
-        turn_lock = getattr(self, "_local_turn_lock", None)
-        if turn_lock is None:
-            turn_lock = asyncio.Lock()
-            self._local_turn_lock = turn_lock
+        self.ui.set_state("Processing locally" if self.is_local_mode() else "Thinking")
+        if self.is_local_mode() and getattr(self, "_local_coordinator", None) is None:
+            self._init_local_coordinator()
+        self._ensure_request_handler()
+        from core.request_handler import RequestContext
+        context = RequestContext(
+            source="desktop_voice" if speak else "desktop_text",
+            conversation_id="marklv:local" if self.is_local_mode() else "marklv:desktop",
+            response_channel="desktop",
+            audio_output=speak,
+        )
+        cancel_ev = threading.Event()
+        self._active_turn_cancel = cancel_ev
+        streamed = {"any": False}
 
-        async with turn_lock:
-            print(f"[JARVIS-LOCAL] User text: {clean_text}")
-            if not from_ui:
-                self.ui.write_log(f"You: {clean_text}")
-            self._session_log.append(f"You: {clean_text}")
-            if self._dashboard:
-                asyncio.create_task(self._dashboard.broadcast({
-                    "type": "log", "speaker": "user",
-                    "text": clean_text,
-                    "ts": datetime.now().isoformat(),
-                }))
+        def _on_stream_token(delta: str):
+            streamed["any"] = True
+            fn = getattr(self.ui, "stream_token", None)
+            if callable(fn):
+                fn(delta)
 
-            self.ui.set_state("Processing locally")
-
-            if getattr(self, "_local_coordinator", None) is None:
-                self._init_local_coordinator()
-
-            tool_decls = self._get_local_tool_declarations()
-            system_prompt = self._get_local_system_prompt()
-
-            loop = asyncio.get_event_loop()
-            try:
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: self._local_coordinator.execute_turn(
-                        user_text=clean_text,
-                        conversation_history=self._local_history,
-                        tool_declarations=tool_decls,
-                        system_prompt=system_prompt,
+        result = await self._request_handler.handle(
+            clean_text,
+            context,
+            initial_history=self._local_history,
+            stream_callback=_on_stream_token,
+            cancel_event=cancel_ev,
+        )
+        self._active_turn_cancel = None
+        if result.success:
+            self._local_history = result.updated_history
+            reply = result.text.strip()
+            if reply:
+                # write_log finalizes the active streaming bubble directly in the HUD
+                # without creating a second duplicate assistant message.
+                self.ui.write_log(f"{self._asst_name}: {reply}")
+                self._session_log.append(f"{self._asst_name}: {reply}")
+                if self._dashboard:
+                    asyncio.create_task(self._dashboard.broadcast({
+                        "type": "log", "speaker": "jarvis", "text": reply,
+                        "ts": datetime.now().isoformat(),
+                    }))
+                if speak and getattr(self, "_gemini_voice", None) and self._gemini_voice.is_available:
+                    self.ui.set_state("Speaking")
+                    await self._gemini_voice.speak(
+                        reply, self.audio_in_queue, self._turn_done_event,
+                        ui_logger=self.ui.write_log,
                     )
-                )
-            except Exception as e:
-                err_msg = f"Local coordinator execution failed: {e}"
-                print(f"[JARVIS-LOCAL] ❌ {err_msg}")
-                self.ui.write_log(f"SYS: {err_msg}")
-                self.ui.set_state("Local inference failed")
-                return
+        else:
+            if streamed["any"]:
+                end_fn = getattr(self.ui, "stream_end", None)
+                if callable(end_fn):
+                    end_fn(None)
+            self.ui.write_log(f"SYS: {result.text}")
+            self.ui.set_state("Local inference failed" if self.is_local_mode() else "Standby")
 
-            if result.is_success:
-                self._local_history = result.updated_history
-                reply = result.content.strip()
-                if reply:
-                    self.ui.write_log(f"{self._asst_name}: {reply}")
-                    self._session_log.append(f"{self._asst_name}: {reply}")
-                    if self._dashboard:
-                        asyncio.create_task(self._dashboard.broadcast({
-                            "type": "log", "speaker": "jarvis",
-                            "text": reply,
-                            "ts": datetime.now().isoformat(),
-                        }))
-                    if speak and getattr(self, "_gemini_voice", None) and self._gemini_voice.is_available:
-                        self.ui.set_state("Speaking")
-                        await self._gemini_voice.speak(
-                            reply,
-                            self.audio_in_queue,
-                            self._turn_done_event,
-                            ui_logger=self.ui.write_log,
-                        )
-            else:
-                err = result.error_message or f"Local inference error: {result.status.value}"
-                print(f"[JARVIS-LOCAL] ❌ {err}")
-                self.ui.write_log(f"SYS: {err}")
-                self.ui.set_state("Local inference failed")
-
-            speaking_lock = getattr(self, "_speaking_lock", None)
-            if speaking_lock is not None:
-                with speaking_lock:
-                    is_speaking = getattr(self, "_is_speaking", False)
-            else:
+        speaking_lock = getattr(self, "_speaking_lock", None)
+        if speaking_lock is not None:
+            with speaking_lock:
                 is_speaking = getattr(self, "_is_speaking", False)
-            if not is_speaking and result.is_success:
-                if getattr(self, "_gemini_voice", None) and self._gemini_voice.is_available:
-                    self.ui.set_state("Voice ready")
-                else:
-                    self.ui.set_state("Voice unavailable")
+        else:
+            is_speaking = getattr(self, "_is_speaking", False)
+        if not is_speaking and result.success:
+            self.ui.set_state("Voice ready" if getattr(self, "_gemini_voice", None) and self._gemini_voice.is_available else "Voice unavailable")
 
     def _init_local_coordinator(self):
         """Initialize LocalTurnCoordinator with verified local Ollama client."""
@@ -1217,8 +1237,12 @@ class JarvisLive:
 
         return self._execute_marklv_tool(name, args)
 
-    def _execute_marklv_tool(self, name: str, args: dict) -> str:
+    def _execute_marklv_tool(self, name: str, args: dict, execution_context=None) -> str:
         """Unified Mark-LV tool execution pipeline for inline tools, discovered actions, and plugins."""
+        from core.request_handler import REMOTE_CAPABILITIES
+        remote = bool(execution_context and execution_context.response_channel == "telegram")
+        if remote and name not in REMOTE_CAPABILITIES:
+            return "This capability is unavailable for remote requests."
         if name == "save_memory":
             category = args.get("category", "notes")
             key      = args.get("key", "")
@@ -1267,13 +1291,15 @@ class JarvisLive:
             elif name == "shutdown_jarvis":
                 self.ui.write_log("SYS: Shutdown requested.")
                 import os as _os
-                threading.Thread(target=lambda: (time.sleep(1.0), _os._exit(0)), daemon=True).start()
+                delay = 8.0 if remote else 1.0
+                threading.Thread(target=lambda: (time.sleep(delay), _os._exit(0)), daemon=True).start()
                 return "Shutting down Jarvis."
 
             elif self._action_registry.has(name):
-                if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
+                if name == "file_processor" and not remote and not args.get("file_path") and self.ui.current_file:
                     args["file_path"] = self.ui.current_file
-                _ctx = {"player": self.ui, "speak": self.speak,
+                _ctx = {"player": None if remote else self.ui,
+                        "speak": None if remote else self.speak,
                         "response": None, "session_memory": None}
                 r = self._action_registry.run(name, args, _ctx)
                 result = r or "Done."
@@ -1288,19 +1314,181 @@ class JarvisLive:
                         unwrapped = outcome.unwrap(r)
                     except Exception:
                         unwrapped = r
-                    self.ui.show_content(_label, unwrapped)
+                    if not remote:
+                        self.ui.show_content(_label, unwrapped)
                 return str(result)
 
             elif self._plugin_registry.has(name):
-                r = self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
+                r = self._plugin_registry.run(name, args, player=None if remote else self.ui, session_memory=None)
                 return str(r or "Done.")
 
             else:
                 return f"Unknown tool: {name}"
 
         except Exception as e:
+            if remote:
+                print(f"[JARVIS] Remote capability failed: {name} ({type(e).__name__})")
+                return "Tool execution failed."
             traceback.print_exc()
             return f"Tool '{name}' failed: {e}"
+
+    def _current_local_model(self) -> str:
+        configured = getattr(self, "_ollama_model", "")
+        if configured:
+            return configured
+        try:
+            from core.llm_client import get_llm_settings
+            return str(get_llm_settings()[1] or "qwen2.5:7b")
+        except Exception:
+            return "qwen2.5:7b"
+
+    def _ensure_request_handler(self):
+        if getattr(self, "_request_handler", None) is None:
+            from core.request_handler import MarkLVRequestHandler
+            lock = getattr(self, "_local_turn_lock", None)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._local_turn_lock = lock
+            self._request_handler = MarkLVRequestHandler(
+                engine_provider=lambda: "Ollama" if self.is_local_mode() else "Gemini Live",
+                local_model_provider=lambda: self._current_local_model(),
+                local_coordinator_provider=lambda: self._local_coordinator,
+                local_turn_lock=lock,
+                tool_declarations_provider=self._request_tool_declarations,
+                tool_executor=self._execute_request_tool,
+                system_prompt_provider=self._request_system_prompt,
+                online_generator=_gemini.call_text_turn,
+            )
+        return self._request_handler
+
+    def _request_tool_declarations(self, remote: bool) -> list[dict]:
+        all_declarations = [dict(item) for item in TOOL_DECLARATIONS if isinstance(item, dict)]
+        all_declarations.extend(dict(item) for item in self._action_registry.get_tool_declarations() if isinstance(item, dict))
+        if remote:
+            from core.request_handler import remote_tool_declarations
+            remote_declarations = remote_tool_declarations(all_declarations)
+            if self.is_local_mode():
+                from core.engine_manager import is_tool_allowed_in_local_mode
+                return [
+                    declaration for declaration in remote_declarations
+                    if declaration["name"] == "share_screenshot"
+                    or is_tool_allowed_in_local_mode(declaration["name"])
+                ]
+            return remote_declarations
+        all_declarations.extend(dict(item) for item in self._plugin_registry.get_tool_declarations() if isinstance(item, dict))
+        if self.is_local_mode():
+            from core.engine_manager import filter_local_tool_declarations
+            return filter_local_tool_declarations(all_declarations)
+        return all_declarations
+
+    def _request_system_prompt(self, remote: bool) -> str:
+        if remote:
+            engine, model = self._ensure_request_handler().describe_engine()
+            return (
+                f"You are {self._asst_name}, Mark-LV's text-only remote assistant. "
+                "Answer concisely. Do not claim to use audio, the microphone, or speech output. "
+                "Use only the Mark-LV capabilities included with this request and follow their schemas. "
+                "Some actions require the owner to approve an inline Telegram confirmation; do not claim "
+                "they happened unless the tool result confirms it. "
+                f"The current Telegram engine is {engine} and model is {model}. "
+                "Mention the engine or model only when the user asks; do not prepend them to replies."
+            )
+        return self._get_local_system_prompt()
+
+    def _execute_request_tool(self, name: str, args: dict, context) -> str:
+        remote = context.response_channel == "telegram"
+        if remote:
+            from core.request_handler import REMOTE_CAPABILITIES
+            if name not in REMOTE_CAPABILITIES:
+                return "This capability is unavailable for remote requests."
+        if self.is_local_mode():
+            if not remote:
+                return self._dispatch_local_tool(name, args)
+            try:
+                from core.engine_manager import is_tool_allowed_in_local_mode
+            except ImportError:
+                from app.marklv.core.engine_manager import is_tool_allowed_in_local_mode
+            if name != "share_screenshot" and not is_tool_allowed_in_local_mode(name):
+                return "This capability is unavailable in Local LLM Mode."
+
+        def execute():
+            if name == "share_screenshot" and remote:
+                image_bytes, mime_type = _capture_screen()
+                if not self._telegram_adapter.send_photo_sync(
+                    context.user_id, context.chat_id, image_bytes,
+                    caption="Screenshot of the current desktop",
+                    filename="screenshot.png" if mime_type == "image/png" else "screenshot.jpg",
+                ):
+                    return "The screenshot could not be sent."
+                return "Screenshot sent to your private Telegram chat."
+
+            if remote and name == "computer_settings":
+                action = str(args.get("action", "")).strip().lower().replace("-", "_").replace(" ", "_")
+                if action in {"restart", "shutdown", "toggle_wifi"}:
+                    try:
+                        from core.confirm import remote_approval
+                    except ImportError:
+                        from app.marklv.core.confirm import remote_approval
+                    with remote_approval(action):
+                        return self._execute_marklv_tool(name, args, execution_context=context)
+            return self._execute_marklv_tool(name, args, execution_context=context)
+
+        if remote and self._remote_requires_confirmation(name, args):
+            import json as _json
+            serialized_args = _json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+            if len(serialized_args) > 2000:
+                return "This action has too much detail to approve safely in Telegram; no action was taken."
+            detail = f"{name}: {serialized_args}"
+            return self._telegram_adapter.confirm_and_execute(
+                context.user_id, context.chat_id, detail, execute,
+            )
+        return execute()
+
+    @staticmethod
+    def _remote_requires_confirmation(name: str, args: dict) -> bool:
+        try:
+            from core.request_handler import remote_confirmation_required
+        except ImportError:
+            from app.marklv.core.request_handler import remote_confirmation_required
+        return remote_confirmation_required(name)
+
+    def _telegram_runtime_status(self) -> dict[str, str]:
+        engine, model = self._ensure_request_handler().describe_engine()
+        state = {"host": "Running", "engine": engine, "model": model}
+        manager = getattr(getattr(self.ui, "engine_controller", None), "ollama_manager", None)
+        if manager is not None:
+            state["ollama"] = "Ready" if manager.is_ready else "Unavailable"
+        return state
+
+    def _on_telegram_status_update(self, status: str) -> None:
+        self.ui.write_log(f"SYS: Telegram status: {status}")
+        setter = getattr(self.ui, "set_telegram_status", None)
+        if callable(setter):
+            try:
+                setter(status)
+            except Exception:
+                pass
+
+    def _on_telegram_config_changed(self) -> None:
+        """Reload TelegramAdapter seamlessly when configured from the Spatial HUD."""
+        if not self._loop:
+            return
+        async def _reload():
+            from core.telegram_adapter import TelegramAdapter, TelegramSettings
+            old = getattr(self, "_telegram_adapter", None)
+            if old is not None:
+                try:
+                    await old.stop()
+                except Exception:
+                    pass
+            self._telegram_adapter = TelegramAdapter(
+                TelegramSettings.from_environment(),
+                self._ensure_request_handler(),
+                status_provider=self._telegram_runtime_status,
+                status_callback=self._on_telegram_status_update,
+            )
+            await self._telegram_adapter.start()
+        asyncio.run_coroutine_threadsafe(_reload(), self._loop)
 
     async def _run_ollama_loop(self):
         """Dedicated runtime loop for Local LLM Mode (Ollama)."""
@@ -1454,6 +1642,9 @@ class JarvisLive:
     def interrupt(self) -> None:
         """Stop JARVIS mid-speech: drain queued audio and open mic immediately."""
         self._interrupted = True
+        cancel_ev = getattr(self, "_active_turn_cancel", None)
+        if cancel_ev is not None:
+            cancel_ev.set()
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -1469,6 +1660,17 @@ class JarvisLive:
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
         self._play_cursor = 0.0     # next batch starts a fresh timeline
+        # Discard the visual timeline too: queued speech was interrupted.
+        # This cosmetic hook does not alter device or microphone behavior.
+        try:
+            clear_visuals = getattr(self.ui, "clear_playback_visuals", None)
+            if callable(clear_visuals):
+                clear_visuals()
+            stream_end = getattr(self.ui, "stream_end", None)
+            if callable(stream_end):
+                stream_end(None)
+        except Exception:
+            pass
         if self._turn_done_event:
             self._turn_done_event.clear()
         # Draining the queue stops the speakers, but a local engine is still
@@ -1846,7 +2048,9 @@ class JarvisLive:
             traceback.print_exc()
             self.speak_error(name, e)
 
-        if not self.ui.muted:
+        with self._speaking_lock:
+            still_speaking = self._is_speaking
+        if not self.ui.muted and not still_speaking:
             self.ui.set_state("LISTENING")
 
         print(f"[JARVIS] 📤 {name} → {str(result)[:80]}")
@@ -2096,7 +2300,11 @@ class JarvisLive:
                             # sailed straight back in, which logged the answer
                             # twice AND made the avatar mouth it twice.
                             if txt and not _is_repeat_chunk(txt, out_buf):
+                                needs_space = bool(out_buf) and not txt.startswith((" ", ".", ",", "!", "?", ";", ":", "'"))
                                 out_buf.append(txt)
+                                stream_fn = getattr(self.ui, "stream_token", None)
+                                if callable(stream_fn):
+                                    stream_fn((" " + txt) if needs_space else txt)
                                 # Hand the words to the mouth as they arrive, so
                                 # the avatar can form the consonants the audio
                                 # alone cannot show. Pure string work — it adds
@@ -2120,6 +2328,9 @@ class JarvisLive:
                                 in_buf  = []
                                 out_buf = []
                                 self._visemes.reset()
+                                end_fn = getattr(self.ui, "stream_end", None)
+                                if callable(end_fn):
+                                    end_fn(None)
                                 continue
 
                             full_in = " ".join(in_buf).strip()
@@ -2136,11 +2347,12 @@ class JarvisLive:
                             in_buf = []
 
                             full_out = " ".join(out_buf).strip()
-                            # Second line of defence: even if a repeat slips
-                            # into a *fresh* buffer after a flush, never log the
-                            # same answer (or a tail of it) twice in a row.
-                            if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
-                                if full_out in self._last_out_logged:
+                            # Second line of defence: never log the exact same answer or a
+                            # repeated tail twice in a row.
+                            if full_out and self._last_out_logged:
+                                if full_out == self._last_out_logged or (
+                                    len(full_out) >= _REPEAT_MIN and full_out in self._last_out_logged
+                                ):
                                     full_out = ""
                             if full_out:
                                 self._last_out_logged = full_out
@@ -2296,6 +2508,14 @@ class JarvisLive:
                     else:
                         lvl = _pcm_level(pcm)
                         self.ui.set_audio_level(lvl)
+                        # Short blocks cannot yield spectral mouth frames, but
+                        # still have real PCM amplitude and a playback time.
+                        try:
+                            push_level = getattr(self.ui, "push_playback_level", None)
+                            if callable(push_level):
+                                push_level(lvl, pcm.size / RECEIVE_SAMPLE_RATE, at)
+                        except Exception:
+                            pass
                         self._out_level = lvl
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE, lvl)
                 except Exception:
@@ -2798,6 +3018,9 @@ class JarvisLive:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
+        # Telegram shares this asyncio loop and the same Mark-LV request handler.
+        await self._telegram_adapter.start()
+
         while True:
             try:
                 from memory.config_manager import get_ai_engine
@@ -3063,13 +3286,23 @@ class JarvisLive:
             await asyncio.sleep(delay)
 
 def main():
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
     ui = JarvisUI("face.png")
 
     def runner():
         ui.wait_for_api_key()
         jarvis = JarvisLive(ui)
         try:
-            asyncio.run(jarvis.run())
+            async def run_runtime():
+                try:
+                    await jarvis.run()
+                finally:
+                    await jarvis._telegram_adapter.stop()
+            asyncio.run(run_runtime())
         except KeyboardInterrupt:
             try:
                 from memory.config_manager import save_ai_engine

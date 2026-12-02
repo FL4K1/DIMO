@@ -172,20 +172,73 @@ HUD_STYLES = ("face", "core")
 
 
 def get_hud_style() -> str:
-    """Which centrepiece the HUD draws: the animated head, or the reactor core.
-
-    Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
-    with; anyone who preferred the older look can switch back in ⚙ and the
-    choice survives a restart.
-    """
-    v = str(load_api_keys().get("hud_style", "face")).strip().lower()
-    return v if v in HUD_STYLES else "face"
+    """Default to the living core while preserving an explicit legacy face choice."""
+    v = str(load_api_keys().get("hud_style", "core")).strip().lower()
+    return v if v in HUD_STYLES else "core"
 
 
 def save_hud_style(style: str) -> None:
     s = str(style or "").strip().lower()
-    _save_flag("hud_style", s if s in HUD_STYLES else "face")
+    _save_flag("hud_style", s if s in HUD_STYLES else "core")
+
+
+# Visual-only preferences live in their own block; saving them never changes
+# the engine, voice, audio devices, credentials, or the legacy HUD selection.
+VISUAL_DEFAULTS = {
+    "reactor_style": "plasma",
+    "speaking_style": "fluid",
+    "energy_intensity": 0.55,
+    "animation_intensity": 0.45,
+    "reduced_motion": False,
+}
+
+
+def normalize_visual_preferences(values: dict | None = None) -> dict:
+    """Validate persisted appearance data without mutating the supplied dict."""
+    import math
+
+    values = values if isinstance(values, dict) else {}
+    result = dict(VISUAL_DEFAULTS)
+    for key, allowed in (("reactor_style", ("plasma", "arc", "quantum")),
+                         ("speaking_style", ("fluid", "wave"))):
+        value = str(values.get(key, result[key])).strip().lower()
+        if value in allowed:
+            result[key] = value
+    for key in ("energy_intensity", "animation_intensity"):
+        value = values.get(key, result[key])
+        if isinstance(value, bool):
+            continue
+        try:
+            value = float(value)
+            if math.isfinite(value):
+                result[key] = max(0.0, min(1.0, value))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if isinstance(values.get("reduced_motion"), bool):
+        result["reduced_motion"] = values["reduced_motion"]
+    return result
+
+
+def get_visual_preferences() -> dict:
+    """Return complete, validated appearance preferences; default to Plasma."""
+    data = load_api_keys()
+    return normalize_visual_preferences(
+        data.get("visual_experience") if isinstance(data, dict) else None)
+
+
+def save_visual_preferences(preferences: dict | None = None, **changes) -> dict:
+    """Merge visual changes into the existing configuration and return them.
+
+    Either a preference dict or keyword fields may be supplied. Partial writes
+    preserve the other visual selections as well as unrelated configuration.
+    """
+    values = get_visual_preferences()
+    if isinstance(preferences, dict):
+        values.update(preferences)
+    values.update(changes)
+    values = normalize_visual_preferences(values)
+    _patch_config(visual_experience=values)
+    return values
 
 
 # ── Live-session tuning ──────────────────────────────────────────────────────
@@ -588,3 +641,120 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
 
     data["providers"] = block
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+
+ORB_DEFAULTS: dict = {
+    "preset": "thermal",
+    "noiseAmp": 1.0,
+    "forceStrength": 1.0,
+    "forceRadius": 0.48,
+    "glowIntensity": 1.0,
+    "autoRotate": True,
+    "forceDirection": 1.0,
+    "ambientGrid": True,
+}
+
+
+def get_orb_preferences() -> dict:
+    """Return Spatial HUD orb slider & preset preferences with safe defaults."""
+    raw = load_api_keys().get("orb")
+    out = dict(ORB_DEFAULTS)
+    if isinstance(raw, dict):
+        if raw.get("preset") in {"thermal", "nebula", "solar"}:
+            out["preset"] = raw["preset"]
+        for k, lo, hi in (
+            ("noiseAmp", 0.1, 2.4),
+            ("forceStrength", 0.0, 2.5),
+            ("forceRadius", 0.2, 0.9),
+            ("glowIntensity", 0.4, 1.8),
+        ):
+            if k in raw:
+                try:
+                    out[k] = max(lo, min(hi, float(raw[k])))
+                except (TypeError, ValueError):
+                    pass
+        if "autoRotate" in raw:
+            out["autoRotate"] = bool(raw["autoRotate"])
+        if "forceDirection" in raw:
+            try:
+                out["forceDirection"] = 1.0 if float(raw["forceDirection"]) >= 0 else -1.0
+            except (TypeError, ValueError):
+                pass
+        if "ambientGrid" in raw:
+            out["ambientGrid"] = bool(raw["ambientGrid"])
+    return out
+
+
+def save_orb_preferences(values: dict) -> dict:
+    """Persist Spatial HUD orb preferences under config 'orb' key."""
+    merged = get_orb_preferences()
+    if isinstance(values, dict):
+        merged.update(values)
+    _patch_config(orb=merged)
+    return get_orb_preferences()
+
+
+def get_telegram_config() -> dict:
+    """Return persisted Telegram remote config merged with current env vars."""
+    import os
+
+    saved = load_api_keys().get("telegram")
+    saved = dict(saved) if isinstance(saved, dict) else {}
+
+    env_enabled = os.environ.get("TELEGRAM_ENABLED")
+    env_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    env_owner = os.environ.get("TELEGRAM_ALLOWED_USER_ID")
+
+    enabled = (
+        env_enabled.strip().lower() in {"1", "true", "yes", "on"}
+        if env_enabled is not None and env_enabled.strip()
+        else bool(saved.get("enabled", False))
+    )
+    bot_token = (env_token if env_token is not None else str(saved.get("bot_token") or "")).strip()
+    owner_raw = (env_owner if env_owner is not None else str(saved.get("owner_user_id") or "")).strip()
+    return {
+        "enabled": enabled,
+        "bot_token": bot_token,
+        "owner_user_id": owner_raw,
+    }
+
+
+def save_telegram_config(enabled: bool, bot_token: str, owner_user_id: str | int | None) -> dict:
+    """Persist Telegram settings to api_keys.json and update runtime env vars."""
+    import os
+
+    clean_token = str(bot_token or "").strip()
+    clean_owner = str(owner_user_id or "").strip()
+    clean_enabled = bool(enabled)
+    _patch_config(
+        telegram={
+            "enabled": clean_enabled,
+            "bot_token": clean_token,
+            "owner_user_id": clean_owner,
+        }
+    )
+    os.environ["TELEGRAM_ENABLED"] = "true" if clean_enabled else "false"
+    if clean_token:
+        os.environ["TELEGRAM_BOT_TOKEN"] = clean_token
+    else:
+        os.environ.pop("TELEGRAM_BOT_TOKEN", None)
+    if clean_owner:
+        os.environ["TELEGRAM_ALLOWED_USER_ID"] = clean_owner
+    else:
+        os.environ.pop("TELEGRAM_ALLOWED_USER_ID", None)
+    return get_telegram_config()
+
+
+def hydrate_telegram_env() -> None:
+    """Populate TELEGRAM_* env vars from api_keys.json when not explicitly overridden."""
+    import os
+
+    saved = load_api_keys().get("telegram")
+    if not isinstance(saved, dict):
+        return
+    if "TELEGRAM_ENABLED" not in os.environ and "enabled" in saved:
+        os.environ["TELEGRAM_ENABLED"] = "true" if saved["enabled"] else "false"
+    if "TELEGRAM_BOT_TOKEN" not in os.environ and saved.get("bot_token"):
+        os.environ["TELEGRAM_BOT_TOKEN"] = str(saved["bot_token"]).strip()
+    if "TELEGRAM_ALLOWED_USER_ID" not in os.environ and saved.get("owner_user_id"):
+        os.environ["TELEGRAM_ALLOWED_USER_ID"] = str(saved["owner_user_id"]).strip()

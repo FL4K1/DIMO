@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Interactive 3D Plasma Particle Orb</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      color: #f3f4f6;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Custom sleek range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      outline: none;
+      transition: background 0.2s;
+    }
+    input[type="range"]:hover {
+      background: rgba(255, 255, 255, 0.25);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 10px rgba(255, 110, 64, 0.85);
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+      box-shadow: 0 0 14px rgba(110, 198, 255, 0.95);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 10px rgba(255, 110, 64, 0.85);
+      cursor: pointer;
+    }
+
+    /* Glass panel transitions */
+    .hud-panel {
+      background: rgba(10, 10, 14, 0.68);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .hud-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-8px) scale(0.97);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- WebGL Fullscreen Container -->
+  <div id="canvas-container"></div>
+
+  <!-- Minimal Corner HUD Overlay -->
+  <div class="fixed top-4 right-4 z-20 flex flex-col items-end gap-2.5">
+    <!-- Toggle HUD Pill Button -->
+    <button id="toggleHudBtn"
+      class="hud-panel px-3.5 py-2 rounded-full flex items-center gap-2 text-xs font-medium text-white/85 hover:text-white hover:border-white/25 transition-all cursor-pointer"
+      title="Toggle Controls (H)">
+      <span class="w-2 h-2 rounded-full bg-gradient-to-tr from-blue-400 to-orange-400 animate-pulse"></span>
+      <span id="toggleHudLabel">Controls</span>
+      <svg id="toggleChevron" class="w-3.5 h-3.5 text-white/60 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+      </svg>
+    </button>
+
+    <!-- Collapsible Control Panel -->
+    <div id="hudPanel" class="hud-panel w-72 sm:w-80 rounded-2xl p-4 sm:p-5 flex flex-col gap-4 text-xs">
+      <!-- Header -->
+      <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+        <div>
+          <h1 class="text-sm font-semibold tracking-tight text-white">Plasma Energy Orb</h1>
+          <p class="text-[11px] text-white/45 mt-0.5">Hover to ripple · Click to pulse · Drag to orbit</p>
+        </div>
+        <button id="resetBtn" class="text-[11px] text-white/50 hover:text-white px-2 py-1 rounded-lg hover:bg-white/10 transition cursor-pointer">
+          Reset
+        </button>
+      </div>
+
+      <!-- Color Theme Presets -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[11px] font-medium text-white/65 uppercase tracking-wider">Spectrum Preset</span>
+        <div class="grid grid-cols-3 gap-1.5" id="presetContainer">
+          <button data-preset="thermal" class="preset-btn active px-2.5 py-2 rounded-xl border border-white/25 bg-white/10 text-white font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#ff4518] to-[#1e6bff]"></span>
+            <span>Thermal</span>
+          </button>
+          <button data-preset="nebula" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#ff2a85] to-[#00f0ff]"></span>
+            <span>Cyber</span>
+          </button>
+          <button data-preset="solar" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#ffbe0b] to-[#8338ec]"></span>
+            <span>Solaris</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sliders -->
+      <div class="flex flex-col gap-3">
+        <!-- Wave Distortion -->
+        <div class="flex flex-col gap-1">
+          <div class="flex justify-between text-[11px]">
+            <span class="text-white/75">Plasma Undulation</span>
+            <span id="valNoise" class="text-white/50 font-mono">1.00</span>
+          </div>
+          <input id="sliderNoise" type="range" min="0.1" max="2.4" step="0.05" value="1.0" />
+        </div>
+
+        <!-- Cursor Force & Bulge -->
+        <div class="flex flex-col gap-1">
+          <div class="flex justify-between text-[11px]">
+            <span class="text-white/75">Cursor Force & Ripple</span>
+            <span id="valForce" class="text-white/50 font-mono">1.00</span>
+          </div>
+          <input id="sliderForce" type="range" min="0.0" max="2.5" step="0.05" value="1.0" />
+        </div>
+
+        <!-- Cursor Radius -->
+        <div class="flex flex-col gap-1">
+          <div class="flex justify-between text-[11px]">
+            <span class="text-white/75">Interaction Radius</span>
+            <span id="valRadius" class="text-white/50 font-mono">0.48</span>
+          </div>
+          <input id="sliderRadius" type="range" min="0.2" max="0.9" step="0.02" value="0.48" />
+        </div>
+
+        <!-- Glow & Filament Intensity -->
+        <div class="flex flex-col gap-1">
+          <div class="flex justify-between text-[11px]">
+            <span class="text-white/75">Rim Glow & Density</span>
+            <span id="valGlow" class="text-white/50 font-mono">1.00</span>
+          </div>
+          <input id="sliderGlow" type="range" min="0.4" max="1.8" step="0.05" value="1.0" />
+        </div>
+      </div>
+
+      <!-- Mode & Auto-Rotate Toggles -->
+      <div class="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
+        <button id="toggleAutoRotate"
+          class="px-3 py-2 rounded-xl border border-white/20 bg-white/10 text-white font-medium flex items-center justify-between transition cursor-pointer">
+          <span>Auto-Orbit</span>
+          <span id="autoRotateDot" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+        </button>
+
+        <button id="toggleForceMode"
+          class="px-3 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-white/85 font-medium flex items-center justify-between transition cursor-pointer">
+          <span id="forceModeLabel">Repel + Wave</span>
+          <span class="text-[10px] text-white/45">⇄</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Bottom-Left Hint (Auto-fades gently) -->
+  <div id="hintBadge" class="fixed bottom-4 left-4 z-10 pointer-events-none transition-opacity duration-700">
+    <div class="px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] backdrop-blur-md text-[11px] text-white/45 flex items-center gap-2">
+      <span>Move cursor across the orb to sculpt plasma filaments</span>
+    </div>
+  </div>
+
+  <!-- Custom GLSL Vertex Shader -->
+  <script id="vertexShader" type="x-shader/x-vertex">
+    uniform float uTime;
+    uniform float uNoiseAmp;
+    uniform float uPointSize;
+    uniform float uPixelRatio;
+
+    // Interactive Cursor Trail Ring Buffer (8 points for smooth meridian wave wakes)
+    uniform vec3 uTrailPos[8];
+    uniform float uTrailStrength[8];
+    uniform float uForceStrength;
+    uniform float uForceRadius;
+    uniform float uForceDirection; // +1.0 = outward bulge, -1.0 = inward dimple
+
+    // Click Shockwave Pulse
+    uniform vec3 uPulseOrigin;
+    uniform float uPulseTime;
+    uniform float uPulseAmp;
+
+    attribute vec2 aSphereUV; // (theta normalized 0..1 around meridian, phi normalized 0..1 pole-to-pole)
+    attribute float aRandom;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    // 3D Simplex-like fast trigonometric & gradient flow noise for silky 60fps
+    vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
+    vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+    float snoise(vec3 v) {
+      const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+      const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+      vec3 i  = floor(v + dot(v, C.yyy));
+      vec3 x0 = v - i + dot(i, C.xxx);
+
+      vec3 g = step(x0.yzx, x0.xyz);
+      vec3 l = 1.0 - g;
+      vec3 i1 = min(g.xyz, l.zxy);
+      vec3 i2 = max(g.xyz, l.zxy);
+
+      vec3 x1 = x0 - i1 + C.xxx;
+      vec3 x2 = x0 - i2 + C.yyy;
+      vec3 x3 = x0 - D.yyy;
+
+      i = mod289(i);
+      vec4 p = permute(permute(permute(
+                i.z + vec4(0.0, i1.z, i2.z, 1.0))
+              + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+              + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+      float n_ = 0.142857142857;
+      vec3 ns = n_ * D.wyz - D.xzx;
+
+      vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+      vec4 x_ = floor(j * ns.z);
+      vec4 y_ = floor(j - 7.0 * x_);
+
+      vec4 x = x_ * ns.x + ns.yyyy;
+      vec4 y = y_ * ns.x + ns.yyyy;
+      vec4 h = 1.0 - abs(x) - abs(y);
+
+      vec4 b0 = vec4(x.xy, y.xy);
+      vec4 b1 = vec4(x.zw, y.zw);
+
+      vec4 s0 = floor(b0) * 2.0 + 1.0;
+      vec4 s1 = floor(b1) * 2.0 + 1.0;
+      vec4 sh = -step(h, vec4(0.0));
+
+      vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+      vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+      vec3 p0 = vec3(a0.xy, h.x);
+      vec3 p1 = vec3(a0.zw, h.y);
+      vec3 p2 = vec3(a1.xy, h.z);
+      vec3 p3 = vec3(a1.zw, h.w);
+
+      vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+      p0 *= norm.x;
+      p1 *= norm.y;
+      p2 *= norm.z;
+      p3 *= norm.w;
+
+      vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+      m = m * m;
+      return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+    }
+
+    void main() {
+      vec3 unitPos = normalize(position);
+      float t = uTime * 0.55;
+
+      // Multi-octave organic plasma undulation
+      float n1 = snoise(unitPos * 2.3 + vec3(0.0, t * 0.65, t * 0.45));
+      float n2 = snoise(unitPos * 5.2 - vec3(t * 0.8, 0.0, t * 0.6));
+      float n3 = snoise(unitPos * 10.5 + vec3(t * 1.1, -t * 0.9, 0.0));
+
+      // Subtle meridian/latitude harmonic ripples matching the dotted wireframe texture
+      float meridianWave = sin(aSphereUV.x * 6.2831853 * 160.0 + n1 * 2.0) * 0.5 + 0.5;
+      float latitudeWave = sin(aSphereUV.y * 3.14159265 * 140.0 + n2 * 1.8) * 0.5 + 0.5;
+      vFilament = mix(0.65, 1.25, meridianWave * 0.6 + latitudeWave * 0.4);
+
+      // Base surface displacement
+      float displacement = (n1 * 0.055 + n2 * 0.022 + n3 * 0.008) * uNoiseAmp;
+
+      // Interactive cursor trail displacement & concentric ripple wakes
+      float totalCursorEffect = 0.0;
+      float rippleHighlight = 0.0;
+
+      for (int i = 0; i < 8; i++) {
+        float strength = uTrailStrength[i];
+        if (strength > 0.001) {
+          float dist = distance(unitPos, uTrailPos[i]);
+          float falloff = smoothstep(uForceRadius, 0.0, dist);
+          // Smooth Gaussian-like bulge + concentric wave rings (like the video's dotted wave trails)
+          float bulge = pow(falloff, 1.75);
+          float ripple = sin(dist * 34.0 - uTime * 9.0) * exp(-dist * 5.5) * smoothstep(uForceRadius * 1.25, 0.0, dist);
+
+          float ageWeight = 1.0 - (float(i) / 8.0) * 0.65;
+          totalCursorEffect += (bulge * 0.22 * uForceDirection + ripple * 0.045) * strength * ageWeight;
+          rippleHighlight += (bulge * 0.85 + max(0.0, ripple) * 1.4) * strength * ageWeight;
+        }
+      }
+
+      displacement += totalCursorEffect * uForceStrength;
+
+      // Click shockwave ring traveling across the sphere
+      if (uPulseAmp > 0.001) {
+        float pDist = distance(unitPos, uPulseOrigin);
+        float waveRadius = uPulseTime * 1.65;
+        float ring = exp(-pow((pDist - waveRadius) * 7.5, 2.0));
+        displacement += ring * 0.14 * uPulseAmp;
+        rippleHighlight += ring * 1.35 * uPulseAmp;
+      }
+
+      vec3 displacedPos = unitPos * (1.0 + displacement);
+
+      // Compute world/view space position and normal for accurate Fresnel rim glow
+      vec4 mvPosition = modelViewMatrix * vec4(displacedPos, 1.0);
+      vec3 viewNormal = normalize(normalMatrix * normalize(displacedPos));
+      vec3 viewDir = normalize(-mvPosition.xyz);
+
+      // Fresnel factor: 0 at center facing camera, 1 along grazing silhouette rim
+      float ndotv = abs(dot(viewNormal, viewDir));
+      float fresnel = pow(1.0 - ndotv, 2.35);
+      vFresnel = fresnel;
+
+      // Vertical gradient coordinate (-1 bottom pole to +1 top pole in local/world space)
+      // Use world-aligned Y so top pole stays fiery red/orange and bottom pole stays electric blue
+      vec4 worldPos = modelMatrix * vec4(displacedPos, 1.0);
+      vHeightNorm = clamp(worldPos.y / 1.05, -1.0, 1.0);
+
+      // Intense pole concentration hotspots at top (+Y) and bottom (-Y)
+      float topPole = pow(max(0.0, vHeightNorm), 6.0);
+      float botPole = pow(max(0.0, -vHeightNorm), 6.0);
+      vPoleHotspot = (topPole + botPole) * (0.45 + 0.55 * fresnel);
+
+      vHighlight = clamp(rippleHighlight * uForceStrength, 0.0, 2.0);
+
+      // Perspective-scaled point size: slightly larger along rim, poles, and active ripples
+      float sizeBoost = 1.0 + fresnel * 0.55 + vPoleHotspot * 0.65 + vHighlight * 0.45 + aRandom * 0.25;
+      gl_PointSize = uPointSize * uPixelRatio * sizeBoost * (2.6 / -mvPosition.z);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  </script>
+
+  <!-- Custom GLSL Fragment Shader -->
+  <script id="fragmentShader" type="x-shader/x-fragment">
+    uniform vec3 uTopColor;
+    uniform vec3 uMidColor;
+    uniform vec3 uBotColor;
+    uniform vec3 uTopHotColor;
+    uniform vec3 uBotHotColor;
+    uniform float uGlowIntensity;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    void main() {
+      // Soft radial circular micro-particle sprite
+      vec2 cxy = 2.0 * gl_PointCoord - 1.0;
+      float r2 = dot(cxy, cxy);
+      if (r2 > 1.0) discard;
+
+      // Sharp glowing core with soft halo falloff
+      float radialAlpha = exp(-r2 * 3.4);
+
+      // Smooth vertical spectrum transition:
+      // Bottom pole (-1) -> Electric Blue -> Mid Equator (0) Purple/Magenta -> Top pole (+1) Fiery Orange-Red
+      float h = vHeightNorm * 0.5 + 0.5; // 0.0 at bottom, 1.0 at top
+
+      vec3 col;
+      if (h < 0.5) {
+        float t = smoothstep(0.0, 0.5, h);
+        col = mix(uBotColor, uMidColor, pow(t, 1.25));
+      } else {
+        float t = smoothstep(0.5, 1.0, h);
+        col = mix(uMidColor, uTopColor, pow(t, 0.8));
+      }
+
+      // White-hot / luminous core boost at the top & bottom polar singularities
+      float topHot = pow(max(0.0, vHeightNorm), 5.5);
+      float botHot = pow(max(0.0, -vHeightNorm), 5.5);
+      col = mix(col, uTopHotColor, topHot * 0.82);
+      col = mix(col, uBotHotColor, botHot * 0.85);
+
+      // Brighten particles caught in interactive cursor wave wakes
+      col = mix(col, vec3(1.0, 0.96, 0.92), clamp(vHighlight * 0.45, 0.0, 0.75));
+
+      // Center transparency + luminous Fresnel silhouette rim
+      // Keeps interior dark/hollow while revealing glowing filament waves when touched by cursor
+      float baseInterior = 0.025;
+      float rimVisibility = pow(vFresnel, 1.15) * 0.92;
+      float interactiveVisibility = vHighlight * 0.68;
+      float poleVisibility = vPoleHotspot * 0.75;
+
+      float alpha = (baseInterior + rimVisibility + interactiveVisibility + poleVisibility)
+                    * radialAlpha
+                    * vFilament
+                    * uGlowIntensity;
+
+      // Clamp gracefully for additive blending accumulation
+      alpha = clamp(alpha, 0.0, 0.95);
+
+      gl_FragColor = vec4(col * (1.0 + vPoleHotspot * 0.6 + vHighlight * 0.4), alpha);
+    }
+  </script>
+
+  <script>
+    (function () {
+      // =========================================================================
+      // 1. CONFIGURATION & COLOR PRESETS
+      // =========================================================================
+      const PRESETS = {
+        thermal: {
+          // Exact match to reference video: fiery orange-red top, electric royal/cyan blue bottom
+          topColor: new THREE.Color('#ff4518'),
+          midColor: new THREE.Color('#7c2ae8'),
+          botColor: new THREE.Color('#1e6bff'),
+          topHotColor: new THREE.Color('#ffd29d'),
+          botHotColor: new THREE.Color('#9be2ff')
+        },
+        nebula: {
+          topColor: new THREE.Color('#ff2a85'),
+          midColor: new THREE.Color('#6930c3'),
+          botColor: new THREE.Color('#00d4ff'),
+          topHotColor: new THREE.Color('#ffc2e2'),
+          botHotColor: new THREE.Color('#b8f8ff')
+        },
+        solar: {
+          topColor: new THREE.Color('#ffbe0b'),
+          midColor: new THREE.Color('#fb5607'),
+          botColor: new THREE.Color('#8338ec'),
+          topHotColor: new THREE.Color('#fff3b0'),
+          botHotColor: new THREE.Color('#e0aaff')
+        }
+      };
+
+      const state = {
+        preset: 'thermal',
+        noiseAmp: 1.0,
+        forceStrength: 1.0,
+        forceRadius: 0.48,
+        glowIntensity: 1.0,
+        autoRotate: true,
+        forceDirection: 1.0, // 1.0 = outward bulge, -1.0 = inward dimple
+        hudVisible: true
+      };
+
+      // =========================================================================
+      // 2. SCENE, CAMERA & RENDERER SETUP
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#000000');
+
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        100
+      );
+      camera.position.set(0, 0, 3.35);
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        alpha: false
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      container.appendChild(renderer.domElement);
+
+      // =========================================================================
+      // 3. HIGH-DENSITY MERIDIAN/LATITUDE PARTICLE SPHERE GEOMETRY
+      // =========================================================================
+      // Structured spherical grid creates the exact dotted filament & wave-ribbon
+      // aesthetic seen in the video when displaced by noise and cursor forces.
+      const latSegments = 200; // Latitude rings
+      const lonSegments = 260; // Longitude meridians
+      const totalParticles = (latSegments + 1) * lonSegments;
+
+      const positions = new Float32Array(totalParticles * 3);
+      const sphereUVs = new Float32Array(totalParticles * 2);
+      const randoms = new Float32Array(totalParticles);
+
+      let ptr = 0;
+      let uvPtr = 0;
+      let rndPtr = 0;
+
+      for (let lat = 0; lat <= latSegments; lat++) {
+        // Slight polar clustering so top & bottom hotspots have extra luminous density
+        const v = lat / latSegments;
+        const phi = v * Math.PI; // 0 (top pole) to PI (bottom pole)
+        const sinPhi = Math.sin(phi);
+        const cosPhi = Math.cos(phi);
+
+        for (let lon = 0; lon < lonSegments; lon++) {
+          const u = lon / lonSegments;
+          const theta = u * Math.PI * 2.0;
+
+          // Subtle micro-jitter (0.003) keeps the orderly meridian wave trails intact while preventing moiré artifacts
+          const jitterTheta = theta + (Math.random() - 0.5) * 0.004;
+          const jitterPhi = phi + (Math.random() - 0.5) * 0.003;
+
+          const x = Math.sin(jitterPhi) * Math.cos(jitterTheta);
+          const y = Math.cos(jitterPhi);
+          const z = Math.sin(jitterPhi) * Math.sin(jitterTheta);
+
+          positions[ptr++] = x;
+          positions[ptr++] = y;
+          positions[ptr++] = z;
+
+          sphereUVs[uvPtr++] = u;
+          sphereUVs[uvPtr++] = v;
+
+          randoms[rndPtr++] = Math.random();
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('aSphereUV', new THREE.BufferAttribute(sphereUVs, 2));
+      geometry.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 1));
+
+      // Initialize 8-point cursor wake trail buffer
+      const TRAIL_LEN = 8;
+      const trailPositions = Array.from({ length: TRAIL_LEN }, () => new THREE.Vector3(0, 0, 1));
+      const trailStrengths = new Float32Array(TRAIL_LEN).fill(0);
+
+      const initialTheme = PRESETS[state.preset];
+
+      const uniforms = {
+        uTime: { value: 0 },
+        uNoiseAmp: { value: state.noiseAmp },
+        uPointSize: { value: 2.35 },
+        uPixelRatio: { value: renderer.getPixelRatio() },
+
+        uTrailPos: { value: trailPositions },
+        uTrailStrength: { value: trailStrengths },
+        uForceStrength: { value: state.forceStrength },
+        uForceRadius: { value: state.forceRadius },
+        uForceDirection: { value: state.forceDirection },
+
+        uPulseOrigin: { value: new THREE.Vector3(0, 1, 0) },
+        uPulseTime: { value: 0 },
+        uPulseAmp: { value: 0 },
+
+        uTopColor: { value: initialTheme.topColor.clone() },
+        uMidColor: { value: initialTheme.midColor.clone() },
+        uBotColor: { value: initialTheme.botColor.clone() },
+        uTopHotColor: { value: initialTheme.topHotColor.clone() },
+        uBotHotColor: { value: initialTheme.botHotColor.clone() },
+        uGlowIntensity: { value: state.glowIntensity }
+      };
+
+      const material = new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: document.getElementById('vertexShader').textContent,
+        fragmentShader: document.getElementById('fragmentShader').textContent,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const orbPoints = new THREE.Points(geometry, material);
+      scene.add(orbPoints);
+
+      // Subtle atmospheric inner-rim aura sprite behind the particles for authentic optical bloom
+      function createGlowTexture() {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const half = size / 2;
+
+        const grad = ctx.createRadialGradient(half, half, half * 0.45, half, half, half);
+        grad.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+        grad.addColorStop(0.62, 'rgba(130, 80, 255, 0.04)');
+        grad.addColorStop(0.76, 'rgba(255, 95, 45, 0.14)');
+        grad.addColorStop(0.84, 'rgba(45, 130, 255, 0.11)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      const auraMaterial = new THREE.SpriteMaterial({
+        map: createGlowTexture(),
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        opacity: 0.75
+      });
+      const auraSprite = new THREE.Sprite(auraMaterial);
+      auraSprite.scale.set(2.55, 2.55, 1);
+      scene.add(auraSprite);
+
+      // =========================================================================
+      // 4. RAYCASTING, CURSOR RIPPLE WAKE & ORBIT DRAG INTERACTION
+      // =========================================================================
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2(-99, -99);
+      const hitSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1.04);
+      const intersectPoint = new THREE.Vector3();
+      const localHitPoint = new THREE.Vector3();
+
+      let isPointerOnOrb = false;
+      let currentHoverStrength = 0;
+      let lastTrailUpdate = 0;
+
+      // Orbit drag state
+      let isDragging = false;
+      let dragDistance = 0;
+      let prevPointer = { x: 0, y: 0 };
+      let targetRotY = 0;
+      let targetRotX = 0;
+      let currentRotY = 0;
+      let currentRotX = 0;
+
+      // Shockwave state
+      let pulseAge = 0;
+      let pulseActive = false;
+
+      // Smooth color transition targets
+      const targetColors = {
+        top: initialTheme.topColor.clone(),
+        mid: initialTheme.midColor.clone(),
+        bot: initialTheme.botColor.clone(),
+        topHot: initialTheme.topHotColor.clone(),
+        botHot: initialTheme.botHotColor.clone()
+      };
+
+      function updatePointerCoords(clientX, clientY) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      }
+
+      function computeOrbIntersection() {
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hit = raycaster.ray.intersectSphere(hitSphere, intersectPoint);
+        if (hit) {
+          // Convert world hit point into orb's rotated local coordinate space
+          localHitPoint.copy(intersectPoint);
+          orbPoints.worldToLocal(localHitPoint).normalize();
+          isPointerOnOrb = true;
+        } else {
+          // Also check proximity to the outer silhouette rim so grazing the outer edge still pushes plasma!
+          const closestPt = new THREE.Vector3();
+          raycaster.ray.closestPointToPoint(new THREE.Vector3(0, 0, 0), closestPt);
+          const distFromCenter = closestPt.length();
+          if (distFromCenter < 1.38) {
+            localHitPoint.copy(closestPt).normalize();
+            orbPoints.worldToLocal(localHitPoint).normalize();
+            isPointerOnOrb = true;
+          } else {
+            isPointerOnOrb = false;
+          }
+        }
+      }
+
+      function triggerPulseWave(clientX, clientY) {
+        updatePointerCoords(clientX, clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hit = raycaster.ray.intersectSphere(hitSphere, intersectPoint);
+        if (hit) {
+          localHitPoint.copy(intersectPoint);
+          orbPoints.worldToLocal(localHitPoint).normalize();
+          uniforms.uPulseOrigin.value.copy(localHitPoint);
+        } else {
+          // Default pulse from front-center if clicked outside
+          const front = new THREE.Vector3(0, 0, 1);
+          orbPoints.worldToLocal(front).normalize();
+          uniforms.uPulseOrigin.value.copy(front);
+        }
+        pulseAge = 0;
+        pulseActive = true;
+        uniforms.uPulseAmp.value = 1.0;
+      }
+
+      // Pointer / Mouse Events
+      const domElem = renderer.domElement;
+
+      domElem.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        dragDistance = 0;
+        prevPointer.x = e.clientX;
+        prevPointer.y = e.clientY;
+        updatePointerCoords(e.clientX, e.clientY);
+        computeOrbIntersection();
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        updatePointerCoords(e.clientX, e.clientY);
+        computeOrbIntersection();
+
+        if (isDragging) {
+          const dx = e.clientX - prevPointer.x;
+          const dy = e.clientY - prevPointer.y;
+          dragDistance += Math.hypot(dx, dy);
+
+          targetRotY += dx * 0.0065;
+          targetRotX += dy * 0.0065;
+          // Clamp vertical tilt slightly so poles stay oriented naturally unless intentionally tilted
+          targetRotX = Math.max(-1.1, Math.min(1.1, targetRotX));
+
+          prevPointer.x = e.clientX;
+          prevPointer.y = e.clientY;
+        }
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (isDragging && dragDistance < 6) {
+          // Treat clean click/tap as an energy pulse wave
+          triggerPulseWave(e.clientX, e.clientY);
+        }
+        isDragging = false;
+      });
+
+      domElem.addEventListener('pointerleave', () => {
+        isPointerOnOrb = false;
+      });
+
+      // Touch support for mobile responsiveness
+      domElem.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+          const t = e.touches[0];
+          updatePointerCoords(t.clientX, t.clientY);
+          computeOrbIntersection();
+        }
+      }, { passive: true });
+
+      domElem.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+          const t = e.touches[0];
+          updatePointerCoords(t.clientX, t.clientY);
+          computeOrbIntersection();
+        }
+      }, { passive: true });
+
+      domElem.addEventListener('touchend', () => {
+        isPointerOnOrb = false;
+      });
+
+      // =========================================================================
+      // 5. RESPONSIVE RESIZE HANDLER
+      // =========================================================================
+      function onWindowResize() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        camera.aspect = width / height;
+
+        // Automatically adjust camera distance on portrait mobile screens so orb fits generously
+        if (camera.aspect < 0.85) {
+          camera.position.z = 3.35 / (camera.aspect * 1.15);
+        } else {
+          camera.position.z = 3.35;
+        }
+
+        camera.updateProjectionMatrix();
+        renderer.setSize(width, height);
+        const pr = Math.min(window.devicePixelRatio, 2);
+        renderer.setPixelRatio(pr);
+        uniforms.uPixelRatio.value = pr;
+      }
+      window.addEventListener('resize', onWindowResize);
+      onWindowResize();
+
+      // =========================================================================
+      // 6. UI CONTROLS BINDINGS
+      // =========================================================================
+      const toggleHudBtn = document.getElementById('toggleHudBtn');
+      const hudPanel = document.getElementById('hudPanel');
+      const toggleChevron = document.getElementById('toggleChevron');
+      const hintBadge = document.getElementById('hintBadge');
+
+      // Fade out bottom hint after 6 seconds
+      setTimeout(() => {
+        if (hintBadge) hintBadge.style.opacity = '0';
+      }, 6500);
+
+      function toggleHUD() {
+        state.hudVisible = !state.hudVisible;
+        if (state.hudVisible) {
+          hudPanel.classList.remove('hud-hidden');
+          toggleChevron.style.transform = 'rotate(0deg)';
+        } else {
+          hudPanel.classList.add('hud-hidden');
+          toggleChevron.style.transform = 'rotate(180deg)';
+        }
+      }
+
+      toggleHudBtn.addEventListener('click', toggleHUD);
+      window.addEventListener('keydown', (e) => {
+        if (e.key.toLowerCase() === 'h') toggleHUD();
+      });
+
+      // Spectrum Preset Buttons
+      const presetButtons = document.querySelectorAll('.preset-btn');
+      presetButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-preset');
+          if (!PRESETS[key]) return;
+          state.preset = key;
+
+          presetButtons.forEach((b) => {
+            b.classList.remove('active', 'border-white/25', 'bg-white/10', 'text-white');
+            b.classList.add('border-white/10', 'bg-white/5', 'text-white/70');
+          });
+          btn.classList.add('active', 'border-white/25', 'bg-white/10', 'text-white');
+          btn.classList.remove('border-white/10', 'bg-white/5', 'text-white/70');
+
+          const p = PRESETS[key];
+          targetColors.top.copy(p.topColor);
+          targetColors.mid.copy(p.midColor);
+          targetColors.bot.copy(p.botColor);
+          targetColors.topHot.copy(p.topHotColor);
+          targetColors.botHot.copy(p.botHotColor);
+        });
+      });
+
+      // Sliders
+      const sliderNoise = document.getElementById('sliderNoise');
+      const valNoise = document.getElementById('valNoise');
+      sliderNoise.addEventListener('input', (e) => {
+        state.noiseAmp = parseFloat(e.target.value);
+        uniforms.uNoiseAmp.value = state.noiseAmp;
+        valNoise.textContent = state.noiseAmp.toFixed(2);
+      });
+
+      const sliderForce = document.getElementById('sliderForce');
+      const valForce = document.getElementById('valForce');
+      sliderForce.addEventListener('input', (e) => {
+        state.forceStrength = parseFloat(e.target.value);
+        uniforms.uForceStrength.value = state.forceStrength;
+        valForce.textContent = state.forceStrength.toFixed(2);
+      });
+
+      const sliderRadius = document.getElementById('sliderRadius');
+      const valRadius = document.getElementById('valRadius');
+      sliderRadius.addEventListener('input', (e) => {
+        state.forceRadius = parseFloat(e.target.value);
+        uniforms.uForceRadius.value = state.forceRadius;
+        valRadius.textContent = state.forceRadius.toFixed(2);
+      });
+
+      const sliderGlow = document.getElementById('sliderGlow');
+      const valGlow = document.getElementById('valGlow');
+      sliderGlow.addEventListener('input', (e) => {
+        state.glowIntensity = parseFloat(e.target.value);
+        uniforms.uGlowIntensity.value = state.glowIntensity;
+        auraMaterial.opacity = Math.min(1.0, 0.72 * state.glowIntensity);
+        valGlow.textContent = state.glowIntensity.toFixed(2);
+      });
+
+      // Auto-Orbit Toggle
+      const toggleAutoRotate = document.getElementById('toggleAutoRotate');
+      const autoRotateDot = document.getElementById('autoRotateDot');
+      toggleAutoRotate.addEventListener('click', () => {
+        state.autoRotate = !state.autoRotate;
+        if (state.autoRotate) {
+          autoRotateDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+          toggleAutoRotate.classList.replace('bg-white/5', 'bg-white/10');
+        } else {
+          autoRotateDot.className = 'w-2 h-2 rounded-full bg-white/25';
+          toggleAutoRotate.classList.replace('bg-white/10', 'bg-white/5');
+        }
+      });
+
+      // Repel vs Attract Force Direction Toggle
+      const toggleForceMode = document.getElementById('toggleForceMode');
+      const forceModeLabel = document.getElementById('forceModeLabel');
+      toggleForceMode.addEventListener('click', () => {
+        state.forceDirection *= -1.0;
+        uniforms.uForceDirection.value = state.forceDirection;
+        forceModeLabel.textContent = state.forceDirection > 0 ? 'Repel + Wave' : 'Attract + Dip';
+      });
+
+      // Reset Button
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        state.noiseAmp = 1.0;
+        state.forceStrength = 1.0;
+        state.forceRadius = 0.48;
+        state.glowIntensity = 1.0;
+        state.forceDirection = 1.0;
+        state.autoRotate = true;
+
+        sliderNoise.value = 1.0;
+        valNoise.textContent = '1.00';
+        sliderForce.value = 1.0;
+        valForce.textContent = '1.00';
+        sliderRadius.value = 0.48;
+        valRadius.textContent = '0.48';
+        sliderGlow.value = 1.0;
+        valGlow.textContent = '1.00';
+
+        uniforms.uNoiseAmp.value = 1.0;
+        uniforms.uForceStrength.value = 1.0;
+        uniforms.uForceRadius.value = 0.48;
+        uniforms.uGlowIntensity.value = 1.0;
+        uniforms.uForceDirection.value = 1.0;
+        forceModeLabel.textContent = 'Repel + Wave';
+        autoRotateDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+
+        targetRotX = 0;
+        targetRotY = 0;
+        presetButtons[0].click();
+      });
+
+      // =========================================================================
+      // 7. MAIN 60FPS ANIMATION LOOP
+      // =========================================================================
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const elapsed = clock.getElapsedTime();
+        uniforms.uTime.value = elapsed;
+
+        // Smoothly interpolate color transitions
+        uniforms.uTopColor.value.lerp(targetColors.top, dt * 5.0);
+        uniforms.uMidColor.value.lerp(targetColors.mid, dt * 5.0);
+        uniforms.uBotColor.value.lerp(targetColors.bot, dt * 5.0);
+        uniforms.uTopHotColor.value.lerp(targetColors.topHot, dt * 5.0);
+        uniforms.uBotHotColor.value.lerp(targetColors.botHot, dt * 5.0);
+
+        // Smooth rotation & gentle auto-orbit around Y axis (keeps poles aligned top & bottom!)
+        if (state.autoRotate && !isDragging) {
+          targetRotY += dt * 0.22;
+        }
+        currentRotY += (targetRotY - currentRotY) * Math.min(1.0, dt * 7.5);
+        currentRotX += (targetRotX - currentRotX) * Math.min(1.0, dt * 7.5);
+        orbPoints.rotation.set(currentRotX, currentRotY, 0);
+
+        // Re-evaluate cursor intersection continuously as orb rotates
+        if (pointerNDC.x > -2.0) {
+          computeOrbIntersection();
+        }
+
+        // Smoothly ramp hover strength in and out
+        const targetHover = isPointerOnOrb ? 1.0 : 0.0;
+        const lerpRate = isPointerOnOrb ? 12.0 : 4.5;
+        currentHoverStrength += (targetHover - currentHoverStrength) * Math.min(1.0, dt * lerpRate);
+
+        // Update head of cursor wake trail & shift history for organic dotted wave trails
+        if (isPointerOnOrb) {
+          trailPositions[0].lerp(localHitPoint, Math.min(1.0, dt * 22.0));
+          trailStrengths[0] = currentHoverStrength;
+
+          if (elapsed - lastTrailUpdate > 0.028) {
+            for (let i = TRAIL_LEN - 1; i > 0; i--) {
+              trailPositions[i].copy(trailPositions[i - 1]);
+              trailStrengths[i] = trailStrengths[i - 1] * 0.88;
+            }
+            lastTrailUpdate = elapsed;
+          }
+        } else {
+          // Relax all trail wakes smoothly back to zero when cursor leaves
+          for (let i = 0; i < TRAIL_LEN; i++) {
+            trailStrengths[i] *= Math.max(0.0, 1.0 - dt * 5.5);
+          }
+        }
+
+        // Update click shockwave pulse
+        if (pulseActive) {
+          pulseAge += dt;
+          uniforms.uPulseTime.value = pulseAge;
+          uniforms.uPulseAmp.value = Math.max(0.0, 1.0 - pulseAge * 0.85);
+          if (uniforms.uPulseAmp.value <= 0.001) {
+            pulseActive = false;
+          }
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>

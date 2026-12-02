@@ -66,11 +66,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sys
 import time
 import threading
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger("marklv.gemini")
 
 if getattr(sys, "frozen", False):
     _BASE = Path(sys.executable).parent
@@ -170,6 +173,17 @@ _LADDERS = {
     SEARCH: ("gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.5-flash-lite",
              "gemini-flash-latest"),
 }
+
+# Text conversations cannot use the audio-only Live conversation session. Keep
+# this REST-only ordering in the shared Gemini module so every channel uses the
+# same model policy. gemini-2.5-flash was unavailable to this installation and
+# is intentionally omitted from this conversational text path.
+TEXT_TURN_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+)
 
 # The conversation's own model, and ONE careful fallback behind it.
 #
@@ -733,6 +747,46 @@ def call(contents, tier: str = FAST, config=None,
             else:
                 print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
     return None
+
+
+def call_text_turn(contents, config=None, timeout_ms: int = DEFAULT_TIMEOUT_MS,
+                   key: str = ""):
+    """Generate one tool-capable text turn using the central Gemini client.
+
+    Returns ``(response, model_id)`` so the caller can report the model that
+    actually answered. This deliberately uses REST text models only: it never
+    opens or joins a Gemini Live audio session and never switches providers.
+    The bounded model fallback uses the shared Gemini cooldown policy.
+    """
+    resolved_key = key or api_key()
+    if not resolved_key:
+        raise RuntimeError("Gemini API key is not configured")
+    cl = client(timeout_ms=timeout_ms, key=resolved_key)
+    models = [model for model in TEXT_TURN_MODELS if not _cooling(model)] or list(TEXT_TURN_MODELS)
+    for model in models:
+        try:
+            kwargs = {"model": model, "contents": contents}
+            if config is not None:
+                kwargs["config"] = config
+            response = cl.models.generate_content(**kwargs)
+            if response is not None:
+                return response, model
+            raise RuntimeError("empty response")
+        except Exception as exc:
+            message = str(exc)
+            if is_quota_error(message):
+                _cool(model)
+            elif is_gone_error(message):
+                _cool(model, _GONE_SECONDS)
+            elif is_unavailable_error(message):
+                _cool(model, _UNAVAILABLE_SECONDS)
+            logger.warning("Gemini text model failed: model=%s error=%s", model, type(exc).__name__)
+    raise RuntimeError("Gemini text models are unavailable")
+
+
+def text_turn_model() -> str:
+    """Return the next canonical REST text model without contacting Google."""
+    return next((model for model in TEXT_TURN_MODELS if not _cooling(model)), TEXT_TURN_MODELS[0])
 
 
 def text(contents, tier: str = FAST, config=None,

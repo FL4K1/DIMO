@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS_DIMO // Spatial Glassmorphism HUD</title>
+  <link rel="icon" type="image/png" href="vendor/jarvis_icon.png" />
+  <link rel="stylesheet" href="vendor/fonts.css" />
+  <link rel="stylesheet" href="vendor/hud.css" />
+  <script src="vendor/three.r128.min.js"></script>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script src="hud-bridge.js"></script>
+  <style>
+    :root {
+      --bg-obsidian: #030305;
+      --glass-surface: rgba(13, 14, 20, 0.58);
+      --glass-surface-elevated: rgba(18, 20, 29, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-highlight: rgba(255, 255, 255, 0.12);
+      --accent-orange: #ff5722;
+      --accent-cyan: #22d3ee;
+      --accent-violet: #8b5cf6;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: var(--bg-obsidian);
+      color: #f4f4f6;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+
+    .font-display {
+      font-family: 'Space Grotesk', sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Ambient Aurora + Micro Dot-Grid Backdrop */
+    .ambient-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 36% 24%, rgba(255, 87, 34, 0.075) 0%, transparent 45%),
+        radial-gradient(circle at 38% 76%, rgba(34, 211, 238, 0.075) 0%, transparent 48%),
+        radial-gradient(circle at 82% 45%, rgba(139, 92, 246, 0.05) 0%, transparent 50%),
+        #030305;
+    }
+
+    .dot-grid-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 26px 26px;
+      mask-image: radial-gradient(ellipse 75% 75% at 45% 50%, #000 30%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 75% 75% at 45% 50%, #000 30%, transparent 100%);
+    }
+
+    /* Fullscreen Interactive 3D WebGL Canvas */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      cursor: grab;
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+      isolation: isolate;
+    }
+    #canvas-container canvas {
+      display: block;
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Spatial Frosted Glassmorphism Panels (GPU layer-isolated to prevent WebGL backdrop flicker) */
+    .spatial-glass {
+      background: var(--glass-surface);
+      backdrop-filter: blur(24px) saturate(140%);
+      -webkit-backdrop-filter: blur(24px) saturate(140%);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        0 24px 60px -12px rgba(0, 0, 0, 0.85),
+        inset 0 1px 0 0 var(--glass-highlight);
+      transform: translate3d(0, 0, 0);
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      will-change: transform;
+      contain: layout style;
+    }
+
+    .spatial-glass-elevated {
+      background: var(--glass-surface-elevated);
+      backdrop-filter: blur(28px) saturate(150%);
+      -webkit-backdrop-filter: blur(28px) saturate(150%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow:
+        0 30px 70px -15px rgba(0, 0, 0, 0.92),
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+      transform: translate3d(0, 0, 0);
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      will-change: transform;
+      contain: layout style;
+    }
+
+    .glass-pill {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .glass-pill:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+    }
+
+    .glass-pill:active {
+      transform: translateY(0px) scale(0.98);
+    }
+
+    /* Custom Scrollbar for Chat Feed */
+    .chat-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .chat-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    /* Hide Scrollbars Cleanly */
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Sleek Custom Range Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 12px rgba(255, 87, 34, 0.85), 0 0 4px rgba(34, 211, 238, 0.8);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.22);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 12px rgba(255, 87, 34, 0.85);
+      cursor: pointer;
+    }
+
+    /* Drawer & Modal Animations */
+    .panel-transition {
+      transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .panel-closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px) scale(0.97);
+    }
+
+    /* Voice Waveform Bars (compositor-only scaleY avoids layout reflow inside blurred dock) */
+    @keyframes eqWave {
+      0%, 100% { transform: scaleY(0.32); }
+      50% { transform: scaleY(1); }
+    }
+    .eq-bar {
+      width: 2.5px;
+      height: 12px;
+      border-radius: 999px;
+      background: linear-gradient(to top, #22d3ee, #ff5722);
+      transform-origin: bottom;
+      transform: scaleY(0.32);
+      transition: transform 0.12s linear, opacity 0.15s ease;
+      will-change: transform;
+    }
+    .listening-active .eq-bar:nth-child(1) { animation: eqWave 0.65s ease-in-out infinite 0.0s; }
+    .listening-active .eq-bar:nth-child(2) { animation: eqWave 0.55s ease-in-out infinite 0.15s; }
+    .listening-active .eq-bar:nth-child(3) { animation: eqWave 0.70s ease-in-out infinite 0.25s; }
+    .listening-active .eq-bar:nth-child(4) { animation: eqWave 0.50s ease-in-out infinite 0.10s; }
+
+    /* Dock Collapse & Stage Expansion */
+    #conversationDock.dock-collapsed {
+      transform: translateX(115%) !important;
+      pointer-events: none;
+    }
+    @keyframes caretBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.2; }
+    }
+
+    /* Message Entrance */
+    @keyframes msgSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    .msg-enter {
+      animation: msgSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Drag-over highlight */
+    .drop-zone-active {
+      border-color: rgba(34, 211, 238, 0.65) !important;
+      background: rgba(34, 211, 238, 0.09) !important;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.18);
+    }
+  </style>
+
+  <style>
+    #ambientGridOverlay.grid-active {
+      opacity: 0.24;
+      background-image:
+        linear-gradient(to right, rgba(34, 211, 238, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(34, 211, 238, 0.14) 1px, transparent 1px);
+      background-size: 44px 44px;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .stream-caret {
+      display: inline-block;
+      width: 6px;
+      height: 13px;
+      margin-left: 3px;
+      vertical-align: middle;
+      background: #22d3ee;
+      border-radius: 2px;
+      animation: caretBlink 0.7s ease-in-out infinite;
+    }
+    .review-serious { border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.09); }
+    .review-caution { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.08); }
+    .review-note { border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.06); }
+  </style>
+</head>
+<body>
+
+  <!-- Ambient Depth Layers -->
+  <div class="ambient-backdrop"></div>
+  <div class="dot-grid-overlay"></div>
+
+  <!-- Centerpiece 3D WebGL Particle Plasma Orb -->
+  <div id="canvas-container"></div>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM FRAMELESS OBSIDIAN TITLEBAR & EDGE RESIZE HANDLES              -->
+  <!-- ===================================================================== -->
+  <div id="customTitlebar"
+    class="fixed top-0 left-0 right-0 h-8 z-50 bg-[#030305]/95 border-b border-white/[0.06] flex items-center justify-between pl-3 pr-2 select-none">
+    <div id="windowDragArea" class="flex-1 h-full flex items-center gap-2 cursor-move">
+      <img src="vendor/jarvis_icon.png" alt="JARVIS" class="w-4 h-4 rounded-full shrink-0" />
+      <span class="font-mono-tech text-[10px] tracking-[0.18em] text-white/65 uppercase">JARVIS_DIMO // SPATIAL HUD</span>
+    </div>
+    <div class="flex items-center gap-1 shrink-0">
+      <button id="winMinBtn" type="button" title="Minimize"
+        class="w-7 h-6 rounded-md bg-white/[0.03] hover:bg-white/[0.12] text-white/70 hover:text-white flex items-center justify-center text-xs transition cursor-pointer">─</button>
+      <button id="winMaxBtn" type="button" title="Maximize / Restore"
+        class="w-7 h-6 rounded-md bg-white/[0.03] hover:bg-white/[0.12] text-white/70 hover:text-white flex items-center justify-center text-[11px] transition cursor-pointer">□</button>
+      <button id="winCloseBtn" type="button" title="Close"
+        class="w-7 h-6 rounded-md bg-white/[0.03] hover:bg-rose-500/35 text-white/70 hover:text-rose-100 flex items-center justify-center text-xs transition cursor-pointer">✕</button>
+    </div>
+  </div>
+  <!-- Frameless Edge Resize Grips -->
+  <div id="edgeLeft" data-resize="left" class="fixed top-8 bottom-1 left-0 w-1.5 z-50 cursor-ew-resize"></div>
+  <div id="edgeRight" data-resize="right" class="fixed top-8 bottom-1 right-0 w-1.5 z-50 cursor-ew-resize"></div>
+  <div id="edgeBottom" data-resize="bottom" class="fixed bottom-0 left-1 right-1 h-1.5 z-50 cursor-ns-resize"></div>
+  <div id="edgeBR" data-resize="right,bottom" class="fixed bottom-0 right-0 w-3 h-3 z-50 cursor-nwse-resize"></div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP FLOATING SPATIAL HEADER BAR                                       -->
+  <!-- ===================================================================== -->
+  <header id="mainHeader" class="fixed top-10 left-3.5 right-3.5 lg:right-[424px] z-20 flex items-center justify-between gap-2 pointer-events-none transition-[right] duration-300 ease-out">
+    <!-- Left Brand & Neural Core Pill -->
+    <div class="spatial-glass pointer-events-auto px-3 py-1.5 rounded-2xl flex items-center gap-2.5">
+      <div class="relative flex items-center justify-center w-2.5 h-2.5">
+        <span class="relative inline-flex rounded-full h-2 w-2 bg-gradient-to-tr from-orange-500 to-cyan-400"></span>
+      </div>
+
+      <div class="flex items-center gap-2 whitespace-nowrap">
+        <span class="font-display font-bold text-sm tracking-tight text-white">JARVIS_DIMO</span>
+        <span class="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] font-mono-tech text-[10px] tracking-wider text-white/60 whitespace-nowrap">
+          NEURAL CORE
+        </span>
+      </div>
+
+      <div class="hidden md:flex items-center gap-1.5 pl-2 border-l border-white/10 whitespace-nowrap">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+        <span id="headerModeText" class="font-mono-tech text-[10px] uppercase tracking-wider text-emerald-300/90 whitespace-nowrap">ONLINE</span>
+      </div>
+    </div>
+
+    <!-- Right Action Pills -->
+    <div class="pointer-events-auto flex items-center gap-1.5 whitespace-nowrap">
+      <button id="wakeStatusBtn" type="button"
+        class="glass-pill px-2.5 py-1.5 rounded-xl text-xs font-medium text-white/80 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        title="Wake Word / Manual Wake" style="display:none;">
+        <span id="wakeStatusDot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        <span id="wakeStatusLabel" class="hidden sm:inline font-mono-tech text-[10px] whitespace-nowrap">WAKE OFF</span>
+      </button>
+      <button id="remoteAccessBtn" type="button"
+        class="glass-pill px-2.5 py-1.5 rounded-xl text-xs font-medium text-white/80 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        title="Phone Remote &amp; Telegram Pairing">
+        <span id="remoteAccessDot" class="w-1.5 h-1.5 rounded-full bg-white/40"></span>
+        <span id="remoteAccessLabel" class="hidden sm:inline whitespace-nowrap">Remote</span>
+      </button>
+      <button id="btnOrbControls"
+        class="spatial-glass glass-pill px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-white/90 cursor-pointer whitespace-nowrap">
+        <svg class="w-3.5 h-3.5 text-orange-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+        <span class="hidden sm:inline">Orb Controls</span>
+      </button>
+
+      <!-- Settings Trigger -->
+      <button id="btnSettings"
+        class="spatial-glass glass-pill px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-white/85 cursor-pointer whitespace-nowrap">
+        <svg class="w-3.5 h-3.5 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span class="hidden sm:inline">Settings</span>
+      </button>
+
+      <!-- Open / Restore Chat Pill (shown automatically on mobile OR when dock collapsed on desktop) -->
+      <button id="btnMobileChat" type="button"
+        class="lg:hidden spatial-glass glass-pill px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-cyan-200 cursor-pointer whitespace-nowrap">
+        <svg class="w-3.5 h-3.5 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+        </svg>
+        <span>Open Chat</span>
+      </button>
+
+      <!-- Signature Pill -->
+      <div class="hidden 2xl:flex spatial-glass px-2.5 py-1.5 rounded-xl items-center gap-1.5 font-mono-tech text-[10px] text-white/45">
+        <span>By</span>
+        <span class="text-white/80 font-semibold">FLaKe</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- FLOATING ORB CONTROLS DRAWER (TOP-LEFT / CENTER-RIGHT OF ORB STAGE)    -->
+  <!-- ===================================================================== -->
+  <aside id="orbControlsDrawer"
+    class="fixed top-[88px] left-3.5 sm:left-auto sm:right-4 lg:right-[424px] z-30 w-[calc(100vw-28px)] sm:w-80 spatial-glass-elevated rounded-3xl p-5 flex flex-col gap-4 panel-transition panel-closed">
+    <div class="flex items-center justify-between border-b border-white/10 pb-3">
+      <div>
+        <h2 class="font-display font-semibold text-sm text-white">Plasma Core Tuning</h2>
+        <p class="font-mono-tech text-[10px] text-white/45 mt-0.5">52,260 SHADER PARTICLES</p>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="resetOrbBtn"
+          class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 font-mono-tech text-[10px] text-white/70 hover:text-white transition cursor-pointer">
+          RESET
+        </button>
+        <button id="closeOrbControlsBtn"
+          class="p-1.5 rounded-lg hover:bg-white/10 text-white/50 hover:text-white transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Spectrum Theme Selector -->
+    <div class="flex flex-col gap-2">
+      <span class="font-mono-tech text-[10px] uppercase tracking-wider text-white/50">Plasma Spectrum</span>
+      <div class="grid grid-cols-3 gap-1.5" id="presetContainer">
+        <button data-preset="thermal" class="preset-btn active px-2.5 py-2 rounded-xl border border-white/25 bg-white/10 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ff4518] to-[#1e6bff]"></span>
+          <span>Thermal</span>
+        </button>
+        <button data-preset="nebula" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ff2a85] to-[#00f0ff]"></span>
+          <span>Cyber</span>
+        </button>
+        <button data-preset="solar" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ffbe0b] to-[#8338ec]"></span>
+          <span>Solaris</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Sliders -->
+    <div class="flex flex-col gap-3.5">
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Wave Speed & Turbulence</span>
+          <span id="valNoise" class="font-mono-tech text-[11px] text-orange-300">1.00</span>
+        </div>
+        <input id="sliderNoise" type="range" min="0.1" max="2.4" step="0.05" value="1.0" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Cursor Force & Ripple</span>
+          <span id="valForce" class="font-mono-tech text-[11px] text-cyan-300">1.00</span>
+        </div>
+        <input id="sliderForce" type="range" min="0.0" max="2.5" step="0.05" value="1.0" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Interaction Radius</span>
+          <span id="valRadius" class="font-mono-tech text-[11px] text-white/60">0.48</span>
+        </div>
+        <input id="sliderRadius" type="range" min="0.2" max="0.9" step="0.02" value="0.48" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Rim Glow Intensity</span>
+          <span id="valGlow" class="font-mono-tech text-[11px] text-violet-300">1.00</span>
+        </div>
+        <input id="sliderGlow" type="range" min="0.4" max="1.8" step="0.05" value="1.0" />
+      </div>
+    </div>
+
+    <!-- Mode Toggles -->
+    <div class="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+      <button id="toggleAutoRotate"
+        class="px-3 py-2 rounded-xl border border-white/20 bg-white/10 text-white text-xs font-medium flex items-center justify-between transition cursor-pointer">
+        <span>Auto-Orbit</span>
+        <span id="autoRotateDot" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+      </button>
+
+      <button id="toggleForceMode"
+        class="px-3 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-white/85 text-xs font-medium flex items-center justify-between transition cursor-pointer">
+        <span id="forceModeLabel">Repel + Wave</span>
+        <span class="font-mono-tech text-[10px] text-white/45">⇄</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- CENTER-BOTTOM FLOATING STATUS PILL DIRECTLY BELOW THE PLASMA ORB      -->
+  <!-- ===================================================================== -->
+  <div id="orbBadgeWrap" class="fixed bottom-24 sm:bottom-24 left-0 right-0 lg:right-[412px] z-10 flex flex-col items-center justify-center pointer-events-none px-4 transition-[right] duration-300 ease-out">
+    <div id="orbStatusBadge"
+      class="spatial-glass px-4 py-1.5 rounded-full flex items-center gap-2.5">
+      <span id="orbStatusDot" class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
+      <span id="orbStatusText" class="font-mono-tech text-[11px] font-semibold tracking-[0.16em] text-white/95 uppercase">
+        READY WHEN YOU ARE
+      </span>
+    </div>
+        <div id="activeToolBadge"
+      class="hidden mt-2 spatial-glass px-3 py-1 rounded-full items-center gap-2 border border-amber-400/30 text-[11px] font-mono-tech text-amber-200">
+      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+      <span id="activeToolText">EXECUTING</span>
+    </div>
+    <p class="mt-2 text-[11px] text-white/40 tracking-wide text-center">
+      Move cursor to sculpt · Click to pulse
+    </p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM FLOATING TELEMETRY PILL BAR (LEFT / CENTER STAGE)              -->
+  <!-- ===================================================================== -->
+  <footer id="mainFooter" class="fixed bottom-3.5 left-3.5 right-3.5 lg:right-[424px] z-20 flex flex-wrap items-center justify-between gap-3 pointer-events-none transition-[right] duration-300 ease-out">
+    <!-- Live Hardware Telemetry Dock -->
+    <div class="spatial-glass pointer-events-auto px-3.5 py-2 rounded-2xl flex items-center gap-3.5 sm:gap-5 overflow-x-auto max-w-full">
+      <!-- CPU -->
+      <div class="flex flex-col gap-1 min-w-[58px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">CPU</span>
+          <span id="telCpuVal" class="text-white/90 font-medium tabular-nums">4%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telCpuBar" class="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-[width] duration-500 ease-out" style="width: 4%"></div>
+        </div>
+      </div>
+
+      <!-- Memory -->
+      <div class="flex flex-col gap-1 min-w-[66px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">MEM</span>
+          <span id="telMemVal" class="text-white/90 font-medium tabular-nums">58%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telMemBar" class="h-full rounded-full bg-gradient-to-r from-cyan-400 via-violet-400 to-orange-400 transition-[width] duration-500 ease-out" style="width: 58%"></div>
+        </div>
+      </div>
+
+      <!-- GPU -->
+      <div class="flex flex-col gap-1 min-w-[58px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">GPU</span>
+          <span id="telGpuVal" class="text-white/90 font-medium tabular-nums">18%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telGpuBar" class="h-full rounded-full bg-gradient-to-r from-orange-400 to-rose-500 transition-[width] duration-500 ease-out" style="width: 18%"></div>
+        </div>
+      </div>
+
+      <!-- Network (tabular min-w prevents width shifts when KB/s switches to MB/s) -->
+      <div class="hidden sm:flex flex-col gap-1 min-w-[96px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">NET</span>
+          <span id="telNetVal" class="text-cyan-300 font-medium tabular-nums min-w-[62px] text-right inline-block">18 KB/s</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telNetBar" class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-[width] duration-500 ease-out" style="width: 24%"></div>
+        </div>
+      </div>
+
+      <!-- Thermal -->
+      <div class="hidden md:flex flex-col gap-1 min-w-[64px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">TEMP</span>
+          <span id="telTempVal" class="text-orange-300 font-medium tabular-nums">42°C</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telTempBar" class="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-[width] duration-500 ease-out" style="width: 42%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcut Badges -->
+    <div class="hidden sm:flex spatial-glass pointer-events-auto px-3 py-2 rounded-2xl items-center gap-3 font-mono-tech text-[10px] text-white/55">
+            <button id="kbdPttBtn" type="button"
+        class="glass-pill px-2.5 py-1 rounded-full flex items-center gap-1.5 text-[11px] text-white/75 hover:text-white cursor-pointer"
+        title="Push-to-Talk (Ctrl+Space)">
+        <kbd class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-cyan-300">Ctrl+Space</kbd>
+        <span id="kbdPttLabel" class="hidden sm:inline">PTT</span>
+      </button>
+      <button id="kbdMuteBtn" class="flex items-center gap-1.5 hover:text-white transition cursor-pointer">
+        <kbd class="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/10 text-white/80">F4</kbd>
+        <span id="kbdMuteLabel">Mute</span>
+      </button>
+      <span class="text-white/15">•</span>
+      <button id="kbdFullscreenBtn" class="flex items-center gap-1.5 hover:text-white transition cursor-pointer">
+        <kbd class="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/10 text-white/80">F11</kbd>
+        <span>Fullscreen</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT FLOATING GLASS CONVERSATION & COMMAND DOCK                      -->
+  <!-- ===================================================================== -->
+  <aside id="conversationDock"
+    class="fixed top-10 bottom-3.5 right-3.5 z-30 w-[calc(100vw-28px)] sm:w-[396px] spatial-glass rounded-[24px] flex flex-col overflow-hidden transition-transform duration-300 ease-out translate-x-[110%] lg:translate-x-0">
+
+    <!-- Dock Header -->
+    <div class="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <h2 class="font-display font-semibold text-base tracking-tight text-white">Conversation</h2>
+        <span class="px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/20 font-mono-tech text-[10px] text-cyan-300">
+          LIVE SYNC
+        </span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="clearChatBtn"
+          class="p-2 rounded-xl hover:bg-white/[0.08] text-white/50 hover:text-white transition cursor-pointer"
+          title="Clear Conversation">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+
+        <!-- Collapse / Close Conversation Dock Button (always visible across desktop & mobile) -->
+        <button id="closeMobileChatBtn" type="button" title="Collapse Conversation Panel"
+          class="p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white/70 hover:text-white transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Scrollable Messages Stream -->
+    <div id="chatMessages" class="chat-scroll flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3.5">
+      <!-- Initial Greeting Card -->
+      <div class="msg-enter flex flex-col gap-1.5 max-w-[92%]">
+        <div class="flex items-center gap-2 px-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-gradient-to-r from-orange-400 to-cyan-400"></span>
+          <span class="font-mono-tech text-[10px] font-semibold tracking-wider text-white/60">JARVIS_DIMO</span>
+          <span class="font-mono-tech text-[10px] text-white/30" id="initTimestamp">JUST NOW</span>
+        </div>
+        <div class="rounded-2xl rounded-tl-md bg-white/[0.045] border border-white/[0.08] px-4 py-3 text-[13.5px] leading-relaxed text-white/90 shadow-sm">
+          Ready when you are. Neural telemetry is nominal and the plasma core is synced to your input.
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Prompt Chips -->
+    <div id="quickPromptRow" class="px-4 pb-2.5 flex flex-wrap items-center gap-1.5 shrink-0">
+      <button type="button" data-prompt="Check current system status, CPU, RAM and running tasks"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-cyan-200 transition cursor-pointer">
+        ⚡ System Status
+      </button>
+      <button type="button" data-prompt="How much RAM and CPU am I using right now?"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-cyan-200 transition cursor-pointer">
+        📊 Check RAM
+      </button>
+      <button type="button" data-prompt="Recall everything relevant from my saved memory"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-cyan-200 transition cursor-pointer">
+        🧠 Recall Memory
+      </button>
+      <button type="button" data-prompt="Help me summarize my notes into clear action items"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-cyan-200 transition cursor-pointer">
+        📝 Summarize
+      </button>
+      <button type="button" data-prompt="Plan my schedule and top priorities for today"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-cyan-200 transition cursor-pointer">
+        🗓️ Plan my day
+      </button>
+    </div>
+
+    <!-- Bottom Command & Attachment Dock -->
+    <div class="p-4 pt-2 border-t border-white/[0.07] bg-black/25 flex flex-col gap-2.5 shrink-0">
+      <!-- Attached File Chip Preview (Hidden until file selected/dropped) -->
+      <div id="filePreviewChip" class="hidden items-center justify-between px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-400/25 text-xs">
+        <div class="flex items-center gap-2 truncate">
+          <span class="text-cyan-300">📎</span>
+          <span id="fileNameText" class="font-mono-tech text-[11px] text-white/90 truncate">document.pdf</span>
+          <span id="fileSizeText" class="font-mono-tech text-[10px] text-white/45">(124 KB)</span>
+        </div>
+        <button id="removeFileBtn" class="text-white/50 hover:text-white p-1 cursor-pointer">✕</button>
+      </div>
+
+      <!-- Dashed Drag-and-Drop File Pill -->
+      <label id="dropZone"
+        class="w-full py-2.5 px-3 rounded-2xl border border-dashed border-white/15 hover:border-white/30 bg-white/[0.02] hover:bg-white/[0.05] flex items-center justify-center gap-2 text-xs text-white/55 hover:text-white/85 transition cursor-pointer">
+        <input id="fileInput" type="file" class="hidden" />
+        <span class="text-cyan-400 font-semibold">+</span>
+        <span>Attach or drop file to discuss</span>
+      </label>
+
+      <!-- Floating Pill Command Input -->
+      <form id="commandForm" class="relative flex items-center gap-2">
+        <input id="commandInput" type="text" autocomplete="off"
+          placeholder="Type a command or question..."
+          class="w-full pl-4 pr-12 py-3 rounded-2xl bg-white/[0.055] focus:bg-white/[0.08] border border-white/10 focus:border-cyan-400/45 text-[13px] text-white placeholder-white/35 outline-none transition" />
+
+        <button type="submit" id="sendBtn"
+          class="absolute right-1.5 w-9 h-9 rounded-xl bg-gradient-to-tr from-orange-500 via-rose-500 to-cyan-400 hover:brightness-110 active:scale-95 flex items-center justify-center text-white shadow-[0_0_16px_rgba(34,211,238,0.3)] transition cursor-pointer"
+          title="Send Command">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+          </svg>
+        </button>
+      </form>
+
+      <!-- Interactive Microphone & Stop Controls -->
+      <div class="flex items-center gap-2">
+        <button id="micToggleBtn" type="button"
+          class="flex-1 py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center gap-2.5 text-xs font-medium text-white/90 transition cursor-pointer">
+          <div id="micEqBars" class="flex items-center gap-0.5 h-3.5">
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+          </div>
+          <span id="micStatusLabel">Microphone enabled</span>
+          <kbd class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-white/[0.07] text-white/55">F4</kbd>
+        </button>
+
+        <button id="stopResponseBtn" type="button"
+          class="py-2 px-3 rounded-xl bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-400/30 flex items-center gap-1.5 text-xs text-white/60 hover:text-rose-200 transition cursor-pointer"
+          title="Stop Response (Esc)">
+          <span>Stop</span>
+          <kbd class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-white/45">Esc</kbd>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+
+  <!-- Ambient Background Grid (toggled in Settings -> General & HUD) -->
+  <div id="ambientGridOverlay" class="fixed inset-0 z-[1] pointer-events-none opacity-0 transition-opacity duration-500"></div>
+
+  <!-- ===================================================================== -->
+  <!-- SPATIAL STAGE OVERLAYS (Confirm, Camera, Video, Content/Review, Quiz) -->
+  <!-- ===================================================================== -->
+  <section id="stageOverlays"
+    class="fixed top-[92px] left-3.5 right-3.5 lg:right-[424px] bottom-[68px] z-20 pointer-events-none flex flex-col justify-between p-1 transition-[right] duration-300 ease-out">
+
+    <!-- Top Row: Security Confirm Gate + Camera / Video Floating Containers -->
+    <div class="flex flex-col gap-3 items-start w-full">
+      <div id="securityConfirmBanner"
+        class="hidden pointer-events-auto self-center w-full max-w-lg spatial-glass-elevated rounded-2xl p-4 border border-amber-400/40 shadow-[0_18px_50px_rgba(245,158,11,0.18)]">
+        <div class="flex items-start gap-3">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0 text-sm">
+            ⚠
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-amber-300/90">Security Gate</span>
+              <span class="font-mono-tech text-[10px] text-white/45">Confirm Required</span>
+            </div>
+            <h3 id="confirmTitle" class="font-display text-sm font-semibold text-white mt-0.5 truncate">Action requires approval</h3>
+            <p id="confirmDetail" class="text-xs text-white/70 mt-1 break-words max-h-24 overflow-y-auto"></p>
+            <div class="flex items-center justify-end gap-2 mt-3">
+              <button id="confirmDenyBtn" type="button"
+                class="px-3.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-rose-500/20 border border-white/10 hover:border-rose-400/40 text-xs font-medium text-white/80 hover:text-rose-200 transition cursor-pointer">
+                Deny <span class="font-mono-tech text-[10px] opacity-60 ml-1">Esc</span>
+              </button>
+              <button id="confirmAllowBtn" type="button"
+                class="px-4 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-110 text-xs font-semibold text-black transition cursor-pointer shadow-[0_0_16px_rgba(245,158,11,0.35)]">
+                Authorize <span class="font-mono-tech text-[10px] opacity-75 ml-1">Enter</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-3 items-start w-full">
+        <div id="cameraStageCard"
+          class="hidden pointer-events-auto spatial-glass-elevated rounded-2xl overflow-hidden w-72 border border-white/15">
+          <div class="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+              <span class="font-mono-tech text-[10px] tracking-[0.16em] uppercase text-white/85">Visual Sensor</span>
+            </div>
+            <button id="closeCameraBtn" type="button"
+              class="text-xs text-white/55 hover:text-white px-1.5 py-0.5 rounded-lg hover:bg-white/10 cursor-pointer">✕</button>
+          </div>
+          <div class="bg-black/60 aspect-video flex items-center justify-center overflow-hidden">
+            <img id="cameraFeedImg" alt="Live camera feed" class="w-full h-full object-contain" />
+          </div>
+        </div>
+
+        <div id="videoStageCard"
+          class="hidden pointer-events-auto spatial-glass-elevated rounded-2xl overflow-hidden w-[420px] max-w-full border border-cyan-400/25">
+          <div class="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2">
+            <span id="videoTitleText" class="text-xs font-medium text-white/90 truncate">Playing Media</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="videoMuteBtn" type="button"
+                class="glass-pill px-2.5 py-1 rounded-lg text-[11px] font-mono-tech text-white/80 hover:text-white cursor-pointer">
+                MUTED
+              </button>
+              <button id="videoStopBtn" type="button"
+                class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/30 text-[11px] text-rose-200 cursor-pointer">
+                Stop
+              </button>
+            </div>
+          </div>
+          <div id="videoStageSurface" class="w-full aspect-video bg-black/80 relative"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle Overlay Area: Document Review / Content Drawer OR Interactive Quiz -->
+    <div class="flex items-center justify-start my-auto w-full max-w-2xl">
+      <div id="contentStageDrawer"
+        class="hidden pointer-events-auto w-full max-h-[62vh] spatial-glass-elevated rounded-3xl border border-white/15 flex flex-col overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span id="contentKindBadge"
+              class="font-mono-tech text-[10px] uppercase tracking-[0.16em] px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-300">
+              BRIEF
+            </span>
+            <h3 id="contentTitle" class="font-display text-sm font-semibold text-white truncate">Document Brief</h3>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="contentCopyBtn" type="button"
+              class="glass-pill px-2.5 py-1 rounded-lg text-[11px] text-white/75 hover:text-white cursor-pointer">
+              Copy
+            </button>
+            <button id="contentCloseBtn" type="button"
+              class="w-7 h-7 rounded-lg hover:bg-white/10 text-white/55 hover:text-white flex items-center justify-center cursor-pointer">
+              ✕
+            </button>
+          </div>
+        </div>
+        <div id="contentBody" class="chat-scroll flex-1 overflow-y-auto px-5 py-4 text-[13px] text-white/85 leading-relaxed space-y-3"></div>
+      </div>
+
+      <div id="quizStageCard"
+        class="hidden pointer-events-auto w-full max-w-xl spatial-glass-elevated rounded-3xl border border-white/15 flex flex-col overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <span class="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-orange-300">Knowledge Check</span>
+            <h3 id="quizTopicTitle" class="font-display text-sm font-semibold text-white truncate">Quiz</h3>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <span id="quizProgressText" class="font-mono-tech text-xs text-cyan-300">1 / 5</span>
+            <button id="quizCloseBtn" type="button"
+              class="w-7 h-7 rounded-lg hover:bg-white/10 text-white/55 hover:text-white flex items-center justify-center cursor-pointer">✕</button>
+          </div>
+        </div>
+        <div class="p-5 flex flex-col gap-3">
+          <p id="quizQuestionText" class="text-sm font-medium text-white/95 leading-snug"></p>
+          <div id="quizOptionsList" class="flex flex-col gap-2"></div>
+          <div id="quizFeedbackBox" class="hidden rounded-xl p-3 text-xs leading-relaxed"></div>
+          <div class="flex justify-end pt-1">
+            <button id="quizNextBtn" type="button"
+              class="hidden px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-cyan-400 text-xs font-semibold text-white cursor-pointer">
+              Next Question
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Row cleanly below Orb Status / above Telemetry Footer: Clipboard Intelligence Bar -->
+    <div class="flex justify-center pb-0">
+      <div id="clipboardBar"
+        class="hidden pointer-events-auto max-w-lg w-full spatial-glass-elevated rounded-2xl px-4 py-2.5 border border-cyan-400/25 flex items-center justify-between gap-3">
+        <div class="min-w-0 flex items-center gap-2.5">
+          <span class="font-mono-tech text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">CLIPBOARD</span>
+          <span id="clipboardPreviewText" class="text-xs text-white/80 truncate"></span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="clipboardAskBtn" type="button"
+            class="px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/35 text-[11px] font-medium text-cyan-100 cursor-pointer">
+            Analyze
+          </button>
+          <button id="clipboardDismissBtn" type="button"
+            class="text-xs text-white/45 hover:text-white p-1 cursor-pointer">✕</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ===================================================================== -->
+  <!-- SPATIAL GLASSMORPHISM SETTINGS CONSOLE (6 TABS)                       -->
+  <!-- ===================================================================== -->
+  <div id="settingsModal"
+    class="panel-closed fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="spatial-glass-elevated w-full max-w-4xl max-h-[88vh] rounded-3xl flex flex-col overflow-hidden border border-white/15">
+      <div class="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
+        <div class="flex items-center gap-3">
+          <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-orange-500 to-cyan-400"></span>
+          <div>
+            <h2 class="font-display font-semibold text-base text-white">JARVIS_DIMO Control Center</h2>
+            <p class="text-[11px] text-white/45">Engine routing, voice pipeline, providers, memory, plugins &amp; remote channels</p>
+          </div>
+        </div>
+        <button id="closeSettingsBtn" type="button"
+          class="text-white/50 hover:text-white p-1.5 rounded-xl hover:bg-white/10 transition cursor-pointer">✕</button>
+      </div>
+
+      <div id="settingsTabs" class="px-6 py-2.5 border-b border-white/[0.07] bg-white/[0.015] flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <button type="button" data-settings-tab="general"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-cyan-500/20 text-cyan-200 border border-cyan-400/35 cursor-pointer whitespace-nowrap">General &amp; HUD</button>
+        <button type="button" data-settings-tab="engine"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-white/60 hover:text-white hover:bg-white/[0.05] border border-transparent cursor-pointer whitespace-nowrap">Engine &amp; Voice</button>
+        <button type="button" data-settings-tab="providers"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-white/60 hover:text-white hover:bg-white/[0.05] border border-transparent cursor-pointer whitespace-nowrap">Providers Stack</button>
+        <button type="button" data-settings-tab="audio"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-white/60 hover:text-white hover:bg-white/[0.05] border border-transparent cursor-pointer whitespace-nowrap">Audio Devices</button>
+        <button type="button" data-settings-tab="memory"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-white/60 hover:text-white hover:bg-white/[0.05] border border-transparent cursor-pointer whitespace-nowrap">Memory Vault</button>
+        <button type="button" data-settings-tab="plugins"
+          class="settings-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-white/60 hover:text-white hover:bg-white/[0.05] border border-transparent cursor-pointer whitespace-nowrap">Plugins &amp; Remote</button>
+      </div>
+
+      <div class="chat-scroll flex-1 overflow-y-auto p-6 space-y-5 text-sm">
+        <!-- TAB 1: GENERAL & HUD -->
+        <div id="tabPanel-general" class="settings-panel space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Gemini API Key</div>
+                  <div class="text-xs text-white/45">Powers Live Voice, Online Text &amp; Vision</div>
+                </div>
+                <button id="setGeminiShowBtn" type="button"
+                  class="text-[11px] font-mono-tech text-cyan-300 hover:text-cyan-200 cursor-pointer">Show</button>
+              </div>
+              <input id="setGeminiKeyInput" type="password" placeholder="AIza..."
+                class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 focus:border-cyan-400/50 text-xs font-mono-tech text-white outline-none" />
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Ambient Coordinate Grid</div>
+                  <div class="text-xs text-white/45">Subtle spatial backdrop grid behind the orb</div>
+                </div>
+                <input id="toggleGridCheckbox" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+              <div class="pt-1 flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Startup Briefing</div>
+                  <div class="text-xs text-white/45">Proactive spoken greeting on launch</div>
+                </div>
+                <input id="setBriefToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Wake Word (&ldquo;Hey Jarvis&rdquo;)</div>
+                  <div id="setWakeStateLabel" class="text-xs text-white/45">Status: checking...</div>
+                </div>
+                <input id="setWakeWordToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+              <button id="setWakeInstallBtn" type="button"
+                class="hidden px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs text-amber-200 cursor-pointer">
+                Install / Download Wake Model
+              </button>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Push-to-Talk (Ctrl+Space)</div>
+                  <div class="text-xs text-white/45">Hold hotkey to gate microphone input</div>
+                </div>
+                <input id="setPttToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+              <div class="pt-1 flex items-center justify-between">
+                <div>
+                  <div class="font-medium text-white">Start with OS Login</div>
+                  <div class="text-xs text-white/45">Launch JARVIS automatically on startup</div>
+                </div>
+                <input id="setAutostartToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="font-medium text-white">Desktop Application Icon</div>
+              <div id="desktopIconStatus" class="text-xs text-white/45">Create or repair Desktop shortcut bound to the .venv Spatial HUD</div>
+            </div>
+            <button id="createDesktopIconBtn" type="button"
+              class="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-xs font-semibold text-cyan-100 transition cursor-pointer shrink-0">
+              Create Desktop Icon
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: ENGINE & VOICE -->
+        <div id="tabPanel-engine" class="settings-panel hidden space-y-4">
+          <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+            <label class="block text-xs font-mono-tech uppercase tracking-[0.14em] text-white/55">AI Engine Mode</label>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5" id="engineModeRadios">
+              <button type="button" data-engine-choice="gemini_live"
+                class="engine-choice-btn p-3 rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-left cursor-pointer">
+                <div class="font-medium text-xs text-white">Gemini Live</div>
+                <div class="text-[11px] text-white/50 mt-0.5">Real-time duplex cloud voice + tools</div>
+              </button>
+              <button type="button" data-engine-choice="local_llm"
+                class="engine-choice-btn p-3 rounded-xl border border-white/10 bg-white/[0.03] text-left cursor-pointer">
+                <div class="font-medium text-xs text-white">Local Ollama</div>
+                <div class="text-[11px] text-white/50 mt-0.5">Offline privacy inference + local tools</div>
+              </button>
+              <button type="button" data-engine-choice="providers"
+                class="engine-choice-btn p-3 rounded-xl border border-white/10 bg-white/[0.03] text-left cursor-pointer">
+                <div class="font-medium text-xs text-white">Modular Providers</div>
+                <div class="text-[11px] text-white/50 mt-0.5">Custom STT + LLM + TTS pipeline</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div>
+                <label class="block text-xs font-medium text-white/80 mb-1">Gemini Live Voice</label>
+                <select id="setVoiceSelect"
+                  class="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none"></select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-white/80 mb-1">Media / Vision Resolution</label>
+                <select id="setMediaResSelect"
+                  class="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none">
+                  <option value="low">Low (fast bandwidth)</option>
+                  <option value="medium">Medium (balanced)</option>
+                  <option value="high">High (fine detail)</option>
+                </select>
+              </div>
+              <div class="flex items-center justify-between pt-1">
+                <span class="text-xs text-white/80">Deep Thinking Mode</span>
+                <input id="setThinkingToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-white/80">Proactive Audio</span>
+                <input id="setProactiveAudioToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-xs font-medium text-white/80">Local Ollama Model</label>
+                  <button id="testOllamaBtn" type="button"
+                    class="text-[11px] font-mono-tech text-cyan-300 hover:text-cyan-200 cursor-pointer">Test Connection</button>
+                </div>
+                <input id="setOllamaModelInput" type="text" placeholder="qwen2.5:14b"
+                  class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono-tech text-white outline-none" />
+                <div id="ollamaTestResult" class="text-[11px] text-white/50 mt-1"></div>
+              </div>
+              <div class="space-y-2 pt-1 border-t border-white/[0.07]">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-white/75">Turn Silence (ms)</span>
+                  <span id="valSilenceMs" class="font-mono-tech text-cyan-300">700</span>
+                </div>
+                <input id="setSilenceMs" type="range" min="250" max="2000" step="50" value="700" class="w-full" />
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-white/75">Prefix Padding (ms)</span>
+                  <span id="valPrefixPadMs" class="font-mono-tech text-cyan-300">200</span>
+                </div>
+                <input id="setPrefixPadMs" type="range" min="0" max="600" step="20" value="200" class="w-full" />
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-white/75">End Sensitivity</span>
+                  <select id="setEndSensitivity" class="px-2 py-1 rounded-lg bg-black/50 border border-white/10 text-xs text-white">
+                    <option value="low">Low</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: PROVIDERS STACK -->
+        <div id="tabPanel-providers" class="settings-panel hidden space-y-4">
+          <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs text-white/60 mb-1">Provider Pipeline Mode</label>
+              <select id="setProviderModeSelect" class="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white">
+                <option value="gemini_live">Gemini Live (Unified)</option>
+                <option value="modular">Modular STT / LLM / TTS</option>
+                <option value="sidecar">Sidecar Hybrid</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-white/60 mb-1">Sidecar Provider</label>
+              <input id="setSidecarProviderInput" type="text" placeholder="optional sidecar"
+                class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white" />
+            </div>
+            <div class="flex items-center justify-between pt-5">
+              <span class="text-xs text-white/80">Run Sidecar First</span>
+              <input id="setSidecarFirstToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+            </div>
+          </div>
+          <div id="providersListContainer" class="space-y-3"></div>
+        </div>
+
+        <!-- TAB 4: AUDIO DEVICES -->
+        <div id="tabPanel-audio" class="settings-panel hidden space-y-4">
+          <div class="flex items-center justify-between">
+            <p class="text-xs text-white/55">Select audio endpoints and test microphone/speaker levels live.</p>
+            <button id="refreshAudioBtn" type="button"
+              class="glass-pill px-3 py-1 rounded-xl text-xs text-cyan-200 cursor-pointer">Refresh Devices</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <label class="block text-xs font-medium text-white">Microphone Input</label>
+              <select id="setInputDeviceSelect"
+                class="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none"></select>
+              <div class="flex items-center gap-2">
+                <button id="testMicBtn" type="button"
+                  class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-xs text-cyan-100 cursor-pointer">
+                  Test Mic Level
+                </button>
+                <div class="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
+                  <div id="audioTestMeterBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-100"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+              <label class="block text-xs font-medium text-white">Speaker Output</label>
+              <select id="setOutputDeviceSelect"
+                class="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none"></select>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-white/70">Master Volume</span>
+                <span id="setOutputVolumeVal" class="font-mono-tech text-cyan-300">80%</span>
+              </div>
+              <input id="setOutputVolumeSlider" type="range" min="0" max="100" step="1" value="80" class="w-full" />
+              <button id="testToneBtn" type="button"
+                class="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs text-white/85 cursor-pointer">
+                Play Test Tone
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: MEMORY VAULT -->
+        <div id="tabPanel-memory" class="settings-panel hidden space-y-4">
+          <div class="flex items-center gap-2">
+            <input id="memorySearchInput" type="text" placeholder="Filter remembered facts, preferences, notes..."
+              class="flex-1 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white outline-none" />
+            <button id="refreshMemoryBtn" type="button"
+              class="glass-pill px-3 py-2 rounded-xl text-xs text-cyan-200 cursor-pointer">Refresh</button>
+          </div>
+          <div id="memoryEntriesContainer" class="space-y-2 max-h-[44vh] overflow-y-auto chat-scroll"></div>
+        </div>
+
+        <!-- TAB 6: PLUGINS & REMOTE (INCLUDES TELEGRAM DIRECT CONFIG) -->
+        <div id="tabPanel-plugins" class="settings-panel hidden space-y-4">
+          <div class="p-4 rounded-2xl bg-gradient-to-br from-cyan-500/[0.07] to-blue-500/[0.03] border border-cyan-400/25 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-medium text-white">Telegram Silent Remote Control</span>
+                  <span id="tgStatusBadge" class="font-mono-tech text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-white/65">DISABLED</span>
+                </div>
+                <div class="text-xs text-white/50">Control JARVIS remotely with zero desktop voice output.</div>
+              </div>
+              <input id="tgEnabledToggle" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-xs text-white/75">Telegram Bot Token</label>
+                  <button id="tgTokenEyeBtn" type="button" class="text-[11px] font-mono-tech text-cyan-300 cursor-pointer">Show</button>
+                </div>
+                <input id="tgTokenInput" type="password" placeholder="123456:ABC-DEF..."
+                  class="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/10 text-xs font-mono-tech text-white outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-white/75 mb-1">Authorized Owner User ID</label>
+                <input id="tgOwnerIdInput" type="text" placeholder="e.g. 123456789"
+                  class="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/10 text-xs font-mono-tech text-white outline-none" />
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-3 pt-1">
+              <button id="openRemoteFromSettingsBtn" type="button"
+                class="glass-pill px-3 py-1.5 rounded-xl text-xs text-white/80 hover:text-white cursor-pointer">
+                Open Phone Web QR Pairing
+              </button>
+              <button id="saveTelegramBtn" type="button"
+                class="px-4 py-1.5 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/40 text-xs font-semibold text-cyan-100 cursor-pointer">
+                Save &amp; Apply Telegram
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <h3 class="text-xs font-mono-tech uppercase tracking-[0.14em] text-white/55">Installed Plugins</h3>
+            <div id="pluginsListContainer" class="space-y-2"></div>
+          </div>
+
+          <div class="space-y-2">
+            <h3 class="text-xs font-mono-tech uppercase tracking-[0.14em] text-white/55">Plugin Settings</h3>
+            <div id="pluginSettingsContainer" class="space-y-3"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 border-t border-white/[0.08] flex items-center justify-between gap-3 shrink-0 bg-black/25">
+        <span id="settingsStatusMsg" class="text-xs font-mono-tech text-cyan-300/90"></span>
+        <div class="flex items-center gap-2">
+          <button id="saveSettingsBtn" type="button"
+            class="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-cyan-400 hover:brightness-110 text-xs font-semibold text-white cursor-pointer">
+            Save &amp; Apply
+          </button>
+          <button id="doneSettingsBtn" type="button"
+            class="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white transition cursor-pointer">
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FIRST-RUN SETUP MODAL -->
+  <div id="setupModal"
+    class="panel-closed fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-lg p-4">
+    <div class="spatial-glass-elevated w-full max-w-md rounded-3xl p-6 border border-white/15 space-y-4">
+      <div class="flex items-center gap-3">
+        <span class="w-3 h-3 rounded-full bg-gradient-to-tr from-orange-500 to-cyan-400 shadow-[0_0_12px_#22d3ee]"></span>
+        <div>
+          <h2 class="font-display font-semibold text-base text-white">Initialize JARVIS_DIMO</h2>
+          <p id="setupOsLabel" class="text-xs text-white/50">Enter your Gemini API Key to activate cloud neural link.</p>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-white/75 mb-1.5">GEMINI_API_KEY</label>
+        <input id="setupApiKeyInput" type="password" placeholder="AIza..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 focus:border-cyan-400/60 text-xs font-mono-tech text-white outline-none" />
+      </div>
+      <div id="setupStatusMsg" class="text-xs text-rose-300 hidden"></div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button id="setupUseLocalBtn" type="button"
+          class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-white/75 cursor-pointer">
+          Use Local Ollama Only
+        </button>
+        <button id="setupSaveKeyBtn" type="button"
+          class="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-cyan-400 text-xs font-semibold text-white cursor-pointer">
+          Activate Link
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOCAL LLM CONFIRMATION & FAILURE MODALS -->
+  <div id="localConfirmModal"
+    class="panel-closed fixed inset-0 z-[55] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="spatial-glass-elevated w-full max-w-md rounded-3xl p-6 border border-amber-400/35 space-y-4">
+      <h2 class="font-display font-semibold text-base text-white">Switch to Local Ollama Privacy Mode?</h2>
+      <p class="text-xs text-white/70 leading-relaxed">
+        Processing remains 100% on this machine using local Ollama inference. Only approved bounded capabilities are exposed:
+      </p>
+      <div id="localConfirmTools" class="flex flex-wrap gap-1.5"></div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="localConfirmCancelBtn" type="button"
+          class="px-4 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs text-white/80 cursor-pointer">Cancel</button>
+        <button id="localConfirmProceedBtn" type="button"
+          class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-xs font-semibold text-black cursor-pointer">Switch Local</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="localFailureModal"
+    class="panel-closed fixed inset-0 z-[55] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="spatial-glass-elevated w-full max-w-md rounded-3xl p-6 border border-rose-400/40 space-y-4">
+      <h2 id="localFailureTitle" class="font-display font-semibold text-base text-rose-200">Local Engine Unavailable</h2>
+      <p id="localFailureDetail" class="text-xs text-white/75 leading-relaxed whitespace-pre-wrap"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="localFailureOnlineBtn" type="button"
+          class="px-4 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs text-white/85 cursor-pointer">Stay Online</button>
+        <button id="localFailureRetryBtn" type="button"
+          class="px-4 py-2 rounded-xl bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-xs font-semibold text-rose-100 cursor-pointer">Retry Check</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHONE WEB REMOTE QR PAIRING MODAL -->
+  <div id="remoteQrModal"
+    class="panel-closed fixed inset-0 z-[55] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="spatial-glass-elevated w-full max-w-sm rounded-3xl p-6 border border-cyan-400/30 space-y-4 text-center">
+      <div class="flex items-center justify-between">
+        <span class="font-mono-tech text-[11px] uppercase tracking-[0.16em] text-cyan-300">Phone Web Remote</span>
+        <button id="remoteQrCloseBtn" type="button"
+          class="text-white/50 hover:text-white p-1 rounded-lg hover:bg-white/10 cursor-pointer">✕</button>
+      </div>
+      <div class="mx-auto w-48 h-48 rounded-2xl bg-white p-2.5 flex items-center justify-center">
+        <img id="remoteQrImg" alt="Remote QR Code" class="w-full h-full object-contain" />
+      </div>
+      <div class="space-y-1.5">
+        <div id="remoteUrlText" class="font-mono-tech text-[11px] text-white/75 break-all"></div>
+        <div class="flex items-center justify-center gap-2">
+          <span class="text-xs text-white/50">Pairing Key:</span>
+          <span id="remoteKeyText" class="font-mono-tech text-sm font-semibold tracking-widest text-orange-300"></span>
+        </div>
+        <div id="remotePhoneStatus" class="text-[11px] text-white/50">Scan QR or enter pairing key in mobile browser</div>
+      </div>
+      <div class="flex items-center justify-center gap-2 pt-1">
+        <button id="remoteCopyKeyBtn" type="button"
+          class="glass-pill px-3.5 py-1.5 rounded-xl text-xs text-white/85 cursor-pointer">Copy Key</button>
+        <button id="remoteNewKeyBtn" type="button"
+          class="px-3.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-xs text-cyan-100 cursor-pointer">New Key</button>
+      </div>
+    </div>
+  </div>
+
+  <script id="vertexShader" type="x-shader/x-vertex">
+    uniform float uTime;
+    uniform float uNoisePhase;
+    uniform float uNoiseAmp;
+    uniform float uPointSize;
+    uniform float uPixelRatio;
+    uniform float uVoiceEnergy; // Smooth envelope driven strictly by agent TTS playback
+
+    // Interactive Cursor Trail Ring Buffer (8 points for smooth meridian wave wakes)
+    uniform vec3 uTrailPos[8];
+    uniform float uTrailStrength[8];
+    uniform float uForceStrength;
+    uniform float uForceRadius;
+    uniform float uForceDirection; // +1.0 = outward bulge, -1.0 = inward dimple
+
+    // Click / Response Shockwave Pulse
+    uniform vec3 uPulseOrigin;
+    uniform float uPulseTime;
+    uniform float uPulseAmp;
+
+    attribute vec2 aSphereUV;
+    attribute float aRandom;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
+    vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+    float snoise(vec3 v) {
+      const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+      const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+      vec3 i  = floor(v + dot(v, C.yyy));
+      vec3 x0 = v - i + dot(i, C.xxx);
+
+      vec3 g = step(x0.yzx, x0.xyz);
+      vec3 l = 1.0 - g;
+      vec3 i1 = min(g.xyz, l.zxy);
+      vec3 i2 = max(g.xyz, l.zxy);
+
+      vec3 x1 = x0 - i1 + C.xxx;
+      vec3 x2 = x0 - i2 + C.yyy;
+      vec3 x3 = x0 - D.yyy;
+
+      i = mod289(i);
+      vec4 p = permute(permute(permute(
+                i.z + vec4(0.0, i1.z, i2.z, 1.0))
+              + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+              + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+      float n_ = 0.142857142857;
+      vec3 ns = n_ * D.wyz - D.xzx;
+
+      vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+      vec4 x_ = floor(j * ns.z);
+      vec4 y_ = floor(j - 7.0 * x_);
+
+      vec4 x = x_ * ns.x + ns.yyyy;
+      vec4 y = y_ * ns.x + ns.yyyy;
+      vec4 h = 1.0 - abs(x) - abs(y);
+
+      vec4 b0 = vec4(x.xy, y.xy);
+      vec4 b1 = vec4(x.zw, y.zw);
+
+      vec4 s0 = floor(b0) * 2.0 + 1.0;
+      vec4 s1 = floor(b1) * 2.0 + 1.0;
+      vec4 sh = -step(h, vec4(0.0));
+
+      vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+      vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+      vec3 p0 = vec3(a0.xy, h.x);
+      vec3 p1 = vec3(a0.zw, h.y);
+      vec3 p2 = vec3(a1.xy, h.z);
+      vec3 p3 = vec3(a1.zw, h.w);
+
+      vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+      p0 *= norm.x;
+      p1 *= norm.y;
+      p2 *= norm.z;
+      p3 *= norm.w;
+
+      vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+      m = m * m;
+      return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+    }
+
+    void main() {
+      vec3 unitPos = normalize(position);
+      float t = uNoisePhase;
+
+      float n1 = snoise(unitPos * 2.3 + vec3(0.0, t * 0.65, t * 0.45));
+      float n2 = snoise(unitPos * 5.2 - vec3(t * 0.8, 0.0, t * 0.6));
+      float n3 = snoise(unitPos * 10.5 + vec3(t * 1.1, -t * 0.9, 0.0));
+
+      float meridianWave = sin(aSphereUV.x * 6.2831853 * 160.0 + n1 * 2.0) * 0.5 + 0.5;
+      float latitudeWave = sin(aSphereUV.y * 3.14159265 * 140.0 + n2 * 1.8) * 0.5 + 0.5;
+      vFilament = mix(0.65, 1.25, meridianWave * 0.6 + latitudeWave * 0.4);
+
+      float activeAmp = uNoiseAmp * (1.0 + uVoiceEnergy * 0.25);
+      float displacement = (n1 * 0.055 + n2 * 0.022 + n3 * 0.008) * activeAmp;
+
+      // Slow organic harmonic swell driven ONLY by JARVIS TTS playback
+      if (uVoiceEnergy > 0.01) {
+        float slowSwell = sin(unitPos.y * 3.2 - uNoisePhase * 2.0) * 0.5
+                        + cos(unitPos.x * 2.6 + uNoisePhase * 1.5) * 0.5;
+        displacement += slowSwell * 0.022 * uVoiceEnergy;
+      }
+
+      // Interactive cursor trail displacement & concentric ripple wakes
+      float totalCursorEffect = 0.0;
+      float rippleHighlight = 0.0;
+
+      for (int i = 0; i < 8; i++) {
+        float strength = uTrailStrength[i];
+        if (strength > 0.001) {
+          float dist = distance(unitPos, uTrailPos[i]);
+          float falloff = smoothstep(uForceRadius, 0.0, dist);
+          float bulge = pow(falloff, 1.75);
+          float ripple = sin(dist * 34.0 - uTime * 9.0) * exp(-dist * 5.5) * smoothstep(uForceRadius * 1.25, 0.0, dist);
+
+          float ageWeight = 1.0 - (float(i) / 8.0) * 0.65;
+          totalCursorEffect += (bulge * 0.22 * uForceDirection + ripple * 0.045) * strength * ageWeight;
+          rippleHighlight += (bulge * 0.85 + max(0.0, ripple) * 1.4) * strength * ageWeight;
+        }
+      }
+
+      displacement += totalCursorEffect * uForceStrength;
+
+      // Click / Response shockwave ring
+      if (uPulseAmp > 0.001) {
+        float pDist = distance(unitPos, uPulseOrigin);
+        float waveRadius = uPulseTime * 1.65;
+        float ring = exp(-pow((pDist - waveRadius) * 7.5, 2.0));
+        displacement += ring * 0.15 * uPulseAmp;
+        rippleHighlight += ring * 1.45 * uPulseAmp;
+      }
+
+      vec3 displacedPos = unitPos * (1.0 + displacement);
+
+      vec4 mvPosition = modelViewMatrix * vec4(displacedPos, 1.0);
+      vec3 viewNormal = normalize(normalMatrix * normalize(displacedPos));
+      vec3 viewDir = normalize(-mvPosition.xyz);
+
+      float ndotv = abs(dot(viewNormal, viewDir));
+      float fresnel = pow(1.0 - ndotv, 2.35);
+      vFresnel = fresnel;
+
+      vec4 worldPos = modelMatrix * vec4(displacedPos, 1.0);
+      vHeightNorm = clamp(worldPos.y / 1.05, -1.0, 1.0);
+
+      float topPole = pow(max(0.0, vHeightNorm), 6.0);
+      float botPole = pow(max(0.0, -vHeightNorm), 6.0);
+      vPoleHotspot = (topPole + botPole) * (0.45 + 0.55 * fresnel);
+
+      vHighlight = clamp(rippleHighlight * uForceStrength + uVoiceEnergy * 0.25, 0.0, 2.2);
+
+      float sizeBoost = 1.0 + fresnel * 0.55 + vPoleHotspot * 0.65 + vHighlight * 0.45 + aRandom * 0.25;
+      gl_PointSize = uPointSize * uPixelRatio * sizeBoost * (2.6 / -mvPosition.z);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  </script>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM GLSL FRAGMENT SHADER                                           -->
+  <!-- ===================================================================== -->
+  <script id="fragmentShader" type="x-shader/x-fragment">
+    uniform vec3 uTopColor;
+    uniform vec3 uMidColor;
+    uniform vec3 uBotColor;
+    uniform vec3 uTopHotColor;
+    uniform vec3 uBotHotColor;
+    uniform float uGlowIntensity;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    void main() {
+      vec2 cxy = 2.0 * gl_PointCoord - 1.0;
+      float r2 = dot(cxy, cxy);
+      if (r2 > 1.0) discard;
+
+      float radialAlpha = exp(-r2 * 3.4);
+      float h = vHeightNorm * 0.5 + 0.5;
+
+      vec3 col;
+      if (h < 0.5) {
+        float t = smoothstep(0.0, 0.5, h);
+        col = mix(uBotColor, uMidColor, pow(t, 1.25));
+      } else {
+        float t = smoothstep(0.5, 1.0, h);
+        col = mix(uMidColor, uTopColor, pow(t, 0.8));
+      }
+
+      float topHot = pow(max(0.0, vHeightNorm), 5.5);
+      float botHot = pow(max(0.0, -vHeightNorm), 5.5);
+      col = mix(col, uTopHotColor, topHot * 0.82);
+      col = mix(col, uBotHotColor, botHot * 0.85);
+
+      col = mix(col, vec3(1.0, 0.96, 0.92), clamp(vHighlight * 0.45, 0.0, 0.75));
+
+      float baseInterior = 0.025;
+      float rimVisibility = pow(vFresnel, 1.15) * 0.92;
+      float interactiveVisibility = vHighlight * 0.68;
+      float poleVisibility = vPoleHotspot * 0.75;
+
+      float alpha = (baseInterior + rimVisibility + interactiveVisibility + poleVisibility)
+                    * radialAlpha
+                    * vFilament
+                    * uGlowIntensity;
+
+      alpha = clamp(alpha, 0.0, 0.95);
+
+      gl_FragColor = vec4(col * (1.0 + vPoleHotspot * 0.6 + vHighlight * 0.4), alpha);
+    }
+  </script>
+
+  <script src="hud-app.js"></script>
+</body>
+</html>

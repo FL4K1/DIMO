@@ -1,0 +1,1556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JARVIS_DIMO // Spatial Neural HUD</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-obsidian: #030305;
+      --glass-surface: rgba(13, 14, 20, 0.58);
+      --glass-surface-elevated: rgba(18, 20, 29, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-highlight: rgba(255, 255, 255, 0.12);
+      --accent-orange: #ff5722;
+      --accent-cyan: #22d3ee;
+      --accent-violet: #8b5cf6;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: var(--bg-obsidian);
+      color: #f4f4f6;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+
+    .font-display {
+      font-family: 'Space Grotesk', sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Ambient Aurora + Micro Dot-Grid Backdrop */
+    .ambient-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 36% 24%, rgba(255, 87, 34, 0.075) 0%, transparent 45%),
+        radial-gradient(circle at 38% 76%, rgba(34, 211, 238, 0.075) 0%, transparent 48%),
+        radial-gradient(circle at 82% 45%, rgba(139, 92, 246, 0.05) 0%, transparent 50%),
+        #030305;
+    }
+
+    .dot-grid-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 26px 26px;
+      mask-image: radial-gradient(ellipse 75% 75% at 45% 50%, #000 30%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 75% 75% at 45% 50%, #000 30%, transparent 100%);
+    }
+
+    /* Fullscreen Interactive 3D WebGL Canvas */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Spatial Frosted Glassmorphism Panels */
+    .spatial-glass {
+      background: var(--glass-surface);
+      backdrop-filter: blur(24px) saturate(140%);
+      -webkit-backdrop-filter: blur(24px) saturate(140%);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        0 24px 60px -12px rgba(0, 0, 0, 0.85),
+        inset 0 1px 0 0 var(--glass-highlight);
+    }
+
+    .spatial-glass-elevated {
+      background: var(--glass-surface-elevated);
+      backdrop-filter: blur(28px) saturate(150%);
+      -webkit-backdrop-filter: blur(28px) saturate(150%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow:
+        0 30px 70px -15px rgba(0, 0, 0, 0.92),
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+    }
+
+    .glass-pill {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .glass-pill:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+    }
+
+    .glass-pill:active {
+      transform: translateY(0px) scale(0.98);
+    }
+
+    /* Custom Scrollbar for Chat Feed */
+    .chat-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .chat-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    /* Hide Scrollbars Cleanly */
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Sleek Custom Range Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 12px rgba(255, 87, 34, 0.85), 0 0 4px rgba(34, 211, 238, 0.8);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.22);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 12px rgba(255, 87, 34, 0.85);
+      cursor: pointer;
+    }
+
+    /* Drawer & Modal Animations */
+    .panel-transition {
+      transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .panel-closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px) scale(0.97);
+    }
+
+    /* Voice Waveform Bars */
+    @keyframes eqWave {
+      0%, 100% { height: 4px; }
+      50% { height: 14px; }
+    }
+    .eq-bar {
+      width: 2.5px;
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(to top, #22d3ee, #ff5722);
+      transition: height 0.15s ease;
+    }
+    .listening-active .eq-bar:nth-child(1) { animation: eqWave 0.65s ease-in-out infinite 0.0s; }
+    .listening-active .eq-bar:nth-child(2) { animation: eqWave 0.55s ease-in-out infinite 0.15s; }
+    .listening-active .eq-bar:nth-child(3) { animation: eqWave 0.70s ease-in-out infinite 0.25s; }
+    .listening-active .eq-bar:nth-child(4) { animation: eqWave 0.50s ease-in-out infinite 0.10s; }
+
+    /* Message Entrance */
+    @keyframes msgSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    .msg-enter {
+      animation: msgSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Drag-over highlight */
+    .drop-zone-active {
+      border-color: rgba(34, 211, 238, 0.65) !important;
+      background: rgba(34, 211, 238, 0.09) !important;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.18);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Ambient Depth Layers -->
+  <div class="ambient-backdrop"></div>
+  <div class="dot-grid-overlay"></div>
+
+  <!-- Centerpiece 3D WebGL Particle Plasma Orb -->
+  <div id="canvas-container"></div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP FLOATING SPATIAL HEADER BAR                                       -->
+  <!-- ===================================================================== -->
+  <header class="fixed top-3.5 left-3.5 right-3.5 lg:right-[426px] z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <!-- Left Brand & Neural Core Pill -->
+    <div class="spatial-glass pointer-events-auto px-3.5 py-2 rounded-2xl flex items-center gap-3">
+      <div class="relative flex items-center justify-center w-2.5 h-2.5">
+        <span class="absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75 animate-ping"></span>
+        <span class="relative inline-flex rounded-full h-2 w-2 bg-gradient-to-tr from-orange-500 to-cyan-400"></span>
+      </div>
+
+      <div class="flex items-center gap-2.5">
+        <span class="font-display font-bold text-sm sm:text-base tracking-tight text-white">JARVIS_DIMO</span>
+        <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] font-mono-tech text-[10px] tracking-wider text-white/60">
+          v2.6 // NEURAL CORE
+        </span>
+      </div>
+
+      <div class="hidden md:flex items-center gap-1.5 pl-2 border-l border-white/10">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+        <span id="headerModeText" class="font-mono-tech text-[10px] uppercase tracking-widest text-emerald-300/90">ONLINE</span>
+      </div>
+    </div>
+
+    <!-- Right Action Pills & Signature -->
+    <div class="pointer-events-auto flex items-center gap-2">
+      <!-- Orb Controls Trigger -->
+      <button id="btnOrbControls"
+        class="spatial-glass glass-pill px-3.5 py-2 rounded-2xl flex items-center gap-2 text-xs font-medium text-white/90 cursor-pointer">
+        <svg class="w-3.5 h-3.5 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+        <span>Orb Controls</span>
+      </button>
+
+      <!-- Settings Trigger -->
+      <button id="btnSettings"
+        class="spatial-glass glass-pill px-3.5 py-2 rounded-2xl flex items-center gap-2 text-xs font-medium text-white/85 cursor-pointer">
+        <svg class="w-3.5 h-3.5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span class="hidden sm:inline">Settings</span>
+      </button>
+
+      <!-- Mobile Chat Drawer Toggle -->
+      <button id="btnMobileChat"
+        class="lg:hidden spatial-glass glass-pill px-3 py-2 rounded-2xl flex items-center gap-1.5 text-xs font-medium text-white cursor-pointer">
+        <svg class="w-3.5 h-3.5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+        </svg>
+        <span>Chat</span>
+      </button>
+
+      <!-- Signature Pill -->
+      <div class="hidden xl:flex spatial-glass px-3 py-2 rounded-2xl items-center gap-1.5 font-mono-tech text-[10px] text-white/45">
+        <span>By</span>
+        <span class="text-white/80 font-semibold">FLaKe</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- FLOATING ORB CONTROLS DRAWER (TOP-LEFT / CENTER-RIGHT OF ORB STAGE)    -->
+  <!-- ===================================================================== -->
+  <aside id="orbControlsDrawer"
+    class="fixed top-16 left-3.5 sm:left-auto sm:right-4 lg:right-[426px] z-30 w-[calc(100vw-28px)] sm:w-80 spatial-glass-elevated rounded-3xl p-5 flex flex-col gap-4 panel-transition panel-closed">
+    <div class="flex items-center justify-between border-b border-white/10 pb-3">
+      <div>
+        <h2 class="font-display font-semibold text-sm text-white">Plasma Core Tuning</h2>
+        <p class="font-mono-tech text-[10px] text-white/45 mt-0.5">52,260 SHADER PARTICLES</p>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="resetOrbBtn"
+          class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 font-mono-tech text-[10px] text-white/70 hover:text-white transition cursor-pointer">
+          RESET
+        </button>
+        <button id="closeOrbControlsBtn"
+          class="p-1.5 rounded-lg hover:bg-white/10 text-white/50 hover:text-white transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Spectrum Theme Selector -->
+    <div class="flex flex-col gap-2">
+      <span class="font-mono-tech text-[10px] uppercase tracking-wider text-white/50">Plasma Spectrum</span>
+      <div class="grid grid-cols-3 gap-1.5" id="presetContainer">
+        <button data-preset="thermal" class="preset-btn active px-2.5 py-2 rounded-xl border border-white/25 bg-white/10 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ff4518] to-[#1e6bff]"></span>
+          <span>Thermal</span>
+        </button>
+        <button data-preset="nebula" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ff2a85] to-[#00f0ff]"></span>
+          <span>Cyber</span>
+        </button>
+        <button data-preset="solar" class="preset-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full bg-gradient-to-b from-[#ffbe0b] to-[#8338ec]"></span>
+          <span>Solaris</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Sliders -->
+    <div class="flex flex-col gap-3.5">
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Wave Speed & Turbulence</span>
+          <span id="valNoise" class="font-mono-tech text-[11px] text-orange-300">1.00</span>
+        </div>
+        <input id="sliderNoise" type="range" min="0.1" max="2.4" step="0.05" value="1.0" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Cursor Force & Ripple</span>
+          <span id="valForce" class="font-mono-tech text-[11px] text-cyan-300">1.00</span>
+        </div>
+        <input id="sliderForce" type="range" min="0.0" max="2.5" step="0.05" value="1.0" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Interaction Radius</span>
+          <span id="valRadius" class="font-mono-tech text-[11px] text-white/60">0.48</span>
+        </div>
+        <input id="sliderRadius" type="range" min="0.2" max="0.9" step="0.02" value="0.48" />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="flex justify-between text-xs">
+          <span class="text-white/75">Rim Glow Intensity</span>
+          <span id="valGlow" class="font-mono-tech text-[11px] text-violet-300">1.00</span>
+        </div>
+        <input id="sliderGlow" type="range" min="0.4" max="1.8" step="0.05" value="1.0" />
+      </div>
+    </div>
+
+    <!-- Mode Toggles -->
+    <div class="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+      <button id="toggleAutoRotate"
+        class="px-3 py-2 rounded-xl border border-white/20 bg-white/10 text-white text-xs font-medium flex items-center justify-between transition cursor-pointer">
+        <span>Auto-Orbit</span>
+        <span id="autoRotateDot" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+      </button>
+
+      <button id="toggleForceMode"
+        class="px-3 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-white/85 text-xs font-medium flex items-center justify-between transition cursor-pointer">
+        <span id="forceModeLabel">Repel + Wave</span>
+        <span class="font-mono-tech text-[10px] text-white/45">⇄</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- CENTER-BOTTOM FLOATING STATUS PILL DIRECTLY BELOW THE PLASMA ORB      -->
+  <!-- ===================================================================== -->
+  <div class="fixed bottom-24 sm:bottom-24 left-0 right-0 lg:right-[412px] z-10 flex flex-col items-center justify-center pointer-events-none px-4">
+    <div id="orbStatusBadge"
+      class="spatial-glass px-4 py-1.5 rounded-full flex items-center gap-2.5 transition-all duration-300">
+      <span id="orbStatusDot" class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
+      <span id="orbStatusText" class="font-mono-tech text-[11px] font-semibold tracking-[0.16em] text-white/95 uppercase">
+        READY WHEN YOU ARE
+      </span>
+    </div>
+    <p class="mt-2 text-[11px] text-white/40 tracking-wide text-center">
+      Move cursor to sculpt · Click to pulse
+    </p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM FLOATING TELEMETRY PILL BAR (LEFT / CENTER STAGE)              -->
+  <!-- ===================================================================== -->
+  <footer class="fixed bottom-3.5 left-3.5 right-3.5 lg:right-[426px] z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Live Hardware Telemetry Dock -->
+    <div class="spatial-glass pointer-events-auto px-3.5 py-2 rounded-2xl flex items-center gap-3.5 sm:gap-5 overflow-x-auto max-w-full">
+      <!-- CPU -->
+      <div class="flex flex-col gap-1 min-w-[58px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">CPU</span>
+          <span id="telCpuVal" class="text-white/90 font-medium">4%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telCpuBar" class="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-700" style="width: 4%"></div>
+        </div>
+      </div>
+
+      <!-- Memory -->
+      <div class="flex flex-col gap-1 min-w-[66px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">MEM</span>
+          <span id="telMemVal" class="text-white/90 font-medium">58%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telMemBar" class="h-full rounded-full bg-gradient-to-r from-cyan-400 via-violet-400 to-orange-400 transition-all duration-700" style="width: 58%"></div>
+        </div>
+      </div>
+
+      <!-- GPU -->
+      <div class="flex flex-col gap-1 min-w-[58px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">GPU</span>
+          <span id="telGpuVal" class="text-white/90 font-medium">18%</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telGpuBar" class="h-full rounded-full bg-gradient-to-r from-orange-400 to-rose-500 transition-all duration-700" style="width: 18%"></div>
+        </div>
+      </div>
+
+      <!-- Network -->
+      <div class="hidden sm:flex flex-col gap-1 min-w-[78px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">NET</span>
+          <span id="telNetVal" class="text-cyan-300 font-medium">18KB/s</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telNetBar" class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-700" style="width: 24%"></div>
+        </div>
+      </div>
+
+      <!-- Thermal -->
+      <div class="hidden md:flex flex-col gap-1 min-w-[62px]">
+        <div class="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+          <span class="text-white/45">TEMP</span>
+          <span id="telTempVal" class="text-orange-300 font-medium">42°C</span>
+        </div>
+        <div class="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="telTempBar" class="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-700" style="width: 42%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcut Badges -->
+    <div class="hidden sm:flex spatial-glass pointer-events-auto px-3 py-2 rounded-2xl items-center gap-3 font-mono-tech text-[10px] text-white/55">
+      <button id="kbdMuteBtn" class="flex items-center gap-1.5 hover:text-white transition cursor-pointer">
+        <kbd class="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/10 text-white/80">F4</kbd>
+        <span id="kbdMuteLabel">Mute</span>
+      </button>
+      <span class="text-white/15">•</span>
+      <button id="kbdFullscreenBtn" class="flex items-center gap-1.5 hover:text-white transition cursor-pointer">
+        <kbd class="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/10 text-white/80">F11</kbd>
+        <span>Fullscreen</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT FLOATING GLASS CONVERSATION & COMMAND DOCK                      -->
+  <!-- ===================================================================== -->
+  <aside id="conversationDock"
+    class="fixed top-3.5 bottom-3.5 right-3.5 z-30 w-[calc(100vw-28px)] sm:w-[396px] spatial-glass rounded-[24px] flex flex-col overflow-hidden transition-transform duration-300 ease-out translate-x-[110%] lg:translate-x-0">
+
+    <!-- Dock Header -->
+    <div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <h2 class="font-display font-semibold text-base tracking-tight text-white">Conversation</h2>
+        <span class="px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/20 font-mono-tech text-[10px] text-cyan-300">
+          LIVE SYNC
+        </span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="clearChatBtn"
+          class="p-2 rounded-xl hover:bg-white/[0.08] text-white/50 hover:text-white transition cursor-pointer"
+          title="Clear Conversation">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+
+        <!-- Close button on mobile -->
+        <button id="closeMobileChatBtn"
+          class="lg:hidden p-2 rounded-xl hover:bg-white/[0.08] text-white/60 hover:text-white transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Scrollable Messages Stream -->
+    <div id="chatMessages" class="chat-scroll flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3.5">
+      <!-- Initial Greeting Card -->
+      <div class="msg-enter flex flex-col gap-1.5 max-w-[92%]">
+        <div class="flex items-center gap-2 px-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-gradient-to-r from-orange-400 to-cyan-400"></span>
+          <span class="font-mono-tech text-[10px] font-semibold tracking-wider text-white/60">JARVIS_DIMO</span>
+          <span class="font-mono-tech text-[10px] text-white/30" id="initTimestamp">JUST NOW</span>
+        </div>
+        <div class="rounded-2xl rounded-tl-md bg-white/[0.045] border border-white/[0.08] px-4 py-3 text-[13.5px] leading-relaxed text-white/90 shadow-sm">
+          Ready when you are. Neural telemetry is nominal and the plasma core is synced to your input.
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Prompt Chips -->
+    <div class="px-4 pb-2.5 flex flex-wrap items-center gap-1.5 shrink-0">
+      <button data-prompt="Plan my schedule and top priorities for today"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-white transition cursor-pointer">
+        🗓️ Plan my day
+      </button>
+      <button data-prompt="What's the weather like right now and what should I wear?"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-white transition cursor-pointer">
+        🌤️ Weather & outfit
+      </button>
+      <button data-prompt="Help me summarize my notes into clear action items"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-white transition cursor-pointer">
+        📝 Summarize notes
+      </button>
+      <button data-prompt="Start a 25-minute deep focus session"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-white transition cursor-pointer">
+        ⏱️ 25m focus timer
+      </button>
+      <button data-prompt="Draft a quick, polite follow-up email"
+        class="quick-chip px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] text-white/75 hover:text-white transition cursor-pointer">
+        ✉️ Draft an email
+      </button>
+    </div>
+
+    <!-- Bottom Command & Attachment Dock -->
+    <div class="p-4 pt-2 border-t border-white/[0.07] bg-black/25 flex flex-col gap-2.5 shrink-0">
+      <!-- Attached File Chip Preview (Hidden until file selected/dropped) -->
+      <div id="filePreviewChip" class="hidden items-center justify-between px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-400/25 text-xs">
+        <div class="flex items-center gap-2 truncate">
+          <span class="text-cyan-300">📎</span>
+          <span id="fileNameText" class="font-mono-tech text-[11px] text-white/90 truncate">document.pdf</span>
+          <span id="fileSizeText" class="font-mono-tech text-[10px] text-white/45">(124 KB)</span>
+        </div>
+        <button id="removeFileBtn" class="text-white/50 hover:text-white p-1 cursor-pointer">✕</button>
+      </div>
+
+      <!-- Dashed Drag-and-Drop File Pill -->
+      <label id="dropZone"
+        class="w-full py-2.5 px-3 rounded-2xl border border-dashed border-white/15 hover:border-white/30 bg-white/[0.02] hover:bg-white/[0.05] flex items-center justify-center gap-2 text-xs text-white/55 hover:text-white/85 transition cursor-pointer">
+        <input id="fileInput" type="file" class="hidden" />
+        <span class="text-cyan-400 font-semibold">+</span>
+        <span>Attach or drop file to discuss</span>
+      </label>
+
+      <!-- Floating Pill Command Input -->
+      <form id="commandForm" class="relative flex items-center gap-2">
+        <input id="commandInput" type="text" autocomplete="off"
+          placeholder="Type a command or question..."
+          class="w-full pl-4 pr-12 py-3 rounded-2xl bg-white/[0.055] focus:bg-white/[0.08] border border-white/10 focus:border-cyan-400/45 text-[13px] text-white placeholder-white/35 outline-none transition" />
+
+        <button type="submit" id="sendBtn"
+          class="absolute right-1.5 w-9 h-9 rounded-xl bg-gradient-to-tr from-orange-500 via-rose-500 to-cyan-400 hover:brightness-110 active:scale-95 flex items-center justify-center text-white shadow-[0_0_16px_rgba(34,211,238,0.3)] transition cursor-pointer"
+          title="Send Command">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+          </svg>
+        </button>
+      </form>
+
+      <!-- Interactive Microphone & Stop Controls -->
+      <div class="flex items-center gap-2">
+        <button id="micToggleBtn" type="button"
+          class="flex-1 py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center gap-2.5 text-xs font-medium text-white/90 transition cursor-pointer">
+          <div id="micEqBars" class="flex items-center gap-0.5 h-3.5">
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+          </div>
+          <span id="micStatusLabel">Microphone enabled</span>
+          <kbd class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-white/[0.07] text-white/55">F4</kbd>
+        </button>
+
+        <button id="stopResponseBtn" type="button"
+          class="py-2 px-3 rounded-xl bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-400/30 flex items-center gap-1.5 text-xs text-white/60 hover:text-rose-200 transition cursor-pointer"
+          title="Stop Response (Esc)">
+          <span>Stop</span>
+          <kbd class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-white/45">Esc</kbd>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- SLEEK SETTINGS MODAL                                                  -->
+  <!-- ===================================================================== -->
+  <div id="settingsModal"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md panel-transition panel-closed">
+    <div class="spatial-glass-elevated w-full max-w-md rounded-3xl p-6 flex flex-col gap-5">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
+        <div>
+          <h3 class="font-display font-semibold text-base text-white">JARVIS_DIMO Settings</h3>
+          <p class="font-mono-tech text-[10px] text-white/45 mt-0.5">SPATIAL HUD & VOICE ENGINE</p>
+        </div>
+        <button id="closeSettingsBtn"
+          class="p-2 rounded-xl hover:bg-white/10 text-white/60 hover:text-white transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-4 text-xs">
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07]">
+          <div>
+            <div class="font-medium text-white">Voice Synthesis Feedback</div>
+            <div class="text-[11px] text-white/45 mt-0.5">Pulse plasma core harmonics during responses</div>
+          </div>
+          <input type="checkbox" checked class="w-4 h-4 accent-cyan-400 rounded cursor-pointer" />
+        </div>
+
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07]">
+          <div>
+            <div class="font-medium text-white">Live Hardware Telemetry</div>
+            <div class="text-[11px] text-white/45 mt-0.5">Stream real-time CPU, GPU, and thermal readouts</div>
+          </div>
+          <input type="checkbox" checked class="w-4 h-4 accent-cyan-400 rounded cursor-pointer" />
+        </div>
+
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07]">
+          <div>
+            <div class="font-medium text-white">Ambient Dot-Grid Matrix</div>
+            <div class="text-[11px] text-white/45 mt-0.5">Subtle spatial depth grid behind orb stage</div>
+          </div>
+          <input id="toggleGridCheckbox" type="checkbox" checked class="w-4 h-4 accent-cyan-400 rounded cursor-pointer" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-white/10">
+        <span class="font-mono-tech text-[10px] text-white/40">BUILD 2026.12 // BY FLAKE</span>
+        <button id="doneSettingsBtn"
+          class="px-4 py-2 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 transition cursor-pointer">
+          Done
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM GLSL VERTEX SHADER (52K PARTICLE PLASMA ORB)                   -->
+  <!-- ===================================================================== -->
+  <script id="vertexShader" type="x-shader/x-vertex">
+    uniform float uTime;
+    uniform float uNoiseAmp;
+    uniform float uPointSize;
+    uniform float uPixelRatio;
+    uniform float uVoiceEnergy; // Boosts plasma oscillation when listening or speaking
+
+    // Interactive Cursor Trail Ring Buffer (8 points for smooth meridian wave wakes)
+    uniform vec3 uTrailPos[8];
+    uniform float uTrailStrength[8];
+    uniform float uForceStrength;
+    uniform float uForceRadius;
+    uniform float uForceDirection; // +1.0 = outward bulge, -1.0 = inward dimple
+
+    // Click / Response Shockwave Pulse
+    uniform vec3 uPulseOrigin;
+    uniform float uPulseTime;
+    uniform float uPulseAmp;
+
+    attribute vec2 aSphereUV;
+    attribute float aRandom;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
+    vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+    float snoise(vec3 v) {
+      const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+      const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+      vec3 i  = floor(v + dot(v, C.yyy));
+      vec3 x0 = v - i + dot(i, C.xxx);
+
+      vec3 g = step(x0.yzx, x0.xyz);
+      vec3 l = 1.0 - g;
+      vec3 i1 = min(g.xyz, l.zxy);
+      vec3 i2 = max(g.xyz, l.zxy);
+
+      vec3 x1 = x0 - i1 + C.xxx;
+      vec3 x2 = x0 - i2 + C.yyy;
+      vec3 x3 = x0 - D.yyy;
+
+      i = mod289(i);
+      vec4 p = permute(permute(permute(
+                i.z + vec4(0.0, i1.z, i2.z, 1.0))
+              + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+              + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+      float n_ = 0.142857142857;
+      vec3 ns = n_ * D.wyz - D.xzx;
+
+      vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+      vec4 x_ = floor(j * ns.z);
+      vec4 y_ = floor(j - 7.0 * x_);
+
+      vec4 x = x_ * ns.x + ns.yyyy;
+      vec4 y = y_ * ns.x + ns.yyyy;
+      vec4 h = 1.0 - abs(x) - abs(y);
+
+      vec4 b0 = vec4(x.xy, y.xy);
+      vec4 b1 = vec4(x.zw, y.zw);
+
+      vec4 s0 = floor(b0) * 2.0 + 1.0;
+      vec4 s1 = floor(b1) * 2.0 + 1.0;
+      vec4 sh = -step(h, vec4(0.0));
+
+      vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+      vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+      vec3 p0 = vec3(a0.xy, h.x);
+      vec3 p1 = vec3(a0.zw, h.y);
+      vec3 p2 = vec3(a1.xy, h.z);
+      vec3 p3 = vec3(a1.zw, h.w);
+
+      vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+      p0 *= norm.x;
+      p1 *= norm.y;
+      p2 *= norm.z;
+      p3 *= norm.w;
+
+      vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+      m = m * m;
+      return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+    }
+
+    void main() {
+      vec3 unitPos = normalize(position);
+      float t = uTime * (0.55 + uVoiceEnergy * 0.35);
+
+      float n1 = snoise(unitPos * 2.3 + vec3(0.0, t * 0.65, t * 0.45));
+      float n2 = snoise(unitPos * 5.2 - vec3(t * 0.8, 0.0, t * 0.6));
+      float n3 = snoise(unitPos * 10.5 + vec3(t * 1.1, -t * 0.9, 0.0));
+
+      float meridianWave = sin(aSphereUV.x * 6.2831853 * 160.0 + n1 * 2.0) * 0.5 + 0.5;
+      float latitudeWave = sin(aSphereUV.y * 3.14159265 * 140.0 + n2 * 1.8) * 0.5 + 0.5;
+      vFilament = mix(0.65, 1.25, meridianWave * 0.6 + latitudeWave * 0.4);
+
+      float activeAmp = uNoiseAmp * (1.0 + uVoiceEnergy * 0.65);
+      float displacement = (n1 * 0.055 + n2 * 0.022 + n3 * 0.008) * activeAmp;
+
+      // Harmonic voice breathing wave when JARVIS is listening or speaking
+      if (uVoiceEnergy > 0.01) {
+        float voiceWave = sin(unitPos.y * 14.0 - uTime * 11.0) * 0.022 * uVoiceEnergy;
+        displacement += voiceWave;
+      }
+
+      // Interactive cursor trail displacement & concentric ripple wakes
+      float totalCursorEffect = 0.0;
+      float rippleHighlight = 0.0;
+
+      for (int i = 0; i < 8; i++) {
+        float strength = uTrailStrength[i];
+        if (strength > 0.001) {
+          float dist = distance(unitPos, uTrailPos[i]);
+          float falloff = smoothstep(uForceRadius, 0.0, dist);
+          float bulge = pow(falloff, 1.75);
+          float ripple = sin(dist * 34.0 - uTime * 9.0) * exp(-dist * 5.5) * smoothstep(uForceRadius * 1.25, 0.0, dist);
+
+          float ageWeight = 1.0 - (float(i) / 8.0) * 0.65;
+          totalCursorEffect += (bulge * 0.22 * uForceDirection + ripple * 0.045) * strength * ageWeight;
+          rippleHighlight += (bulge * 0.85 + max(0.0, ripple) * 1.4) * strength * ageWeight;
+        }
+      }
+
+      displacement += totalCursorEffect * uForceStrength;
+
+      // Click / Response shockwave ring
+      if (uPulseAmp > 0.001) {
+        float pDist = distance(unitPos, uPulseOrigin);
+        float waveRadius = uPulseTime * 1.65;
+        float ring = exp(-pow((pDist - waveRadius) * 7.5, 2.0));
+        displacement += ring * 0.15 * uPulseAmp;
+        rippleHighlight += ring * 1.45 * uPulseAmp;
+      }
+
+      vec3 displacedPos = unitPos * (1.0 + displacement);
+
+      vec4 mvPosition = modelViewMatrix * vec4(displacedPos, 1.0);
+      vec3 viewNormal = normalize(normalMatrix * normalize(displacedPos));
+      vec3 viewDir = normalize(-mvPosition.xyz);
+
+      float ndotv = abs(dot(viewNormal, viewDir));
+      float fresnel = pow(1.0 - ndotv, 2.35);
+      vFresnel = fresnel;
+
+      vec4 worldPos = modelMatrix * vec4(displacedPos, 1.0);
+      vHeightNorm = clamp(worldPos.y / 1.05, -1.0, 1.0);
+
+      float topPole = pow(max(0.0, vHeightNorm), 6.0);
+      float botPole = pow(max(0.0, -vHeightNorm), 6.0);
+      vPoleHotspot = (topPole + botPole) * (0.45 + 0.55 * fresnel);
+
+      vHighlight = clamp(rippleHighlight * uForceStrength + uVoiceEnergy * 0.25, 0.0, 2.2);
+
+      float sizeBoost = 1.0 + fresnel * 0.55 + vPoleHotspot * 0.65 + vHighlight * 0.45 + aRandom * 0.25;
+      gl_PointSize = uPointSize * uPixelRatio * sizeBoost * (2.6 / -mvPosition.z);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  </script>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM GLSL FRAGMENT SHADER                                           -->
+  <!-- ===================================================================== -->
+  <script id="fragmentShader" type="x-shader/x-fragment">
+    uniform vec3 uTopColor;
+    uniform vec3 uMidColor;
+    uniform vec3 uBotColor;
+    uniform vec3 uTopHotColor;
+    uniform vec3 uBotHotColor;
+    uniform float uGlowIntensity;
+
+    varying float vHeightNorm;
+    varying float vFresnel;
+    varying float vHighlight;
+    varying float vFilament;
+    varying float vPoleHotspot;
+
+    void main() {
+      vec2 cxy = 2.0 * gl_PointCoord - 1.0;
+      float r2 = dot(cxy, cxy);
+      if (r2 > 1.0) discard;
+
+      float radialAlpha = exp(-r2 * 3.4);
+      float h = vHeightNorm * 0.5 + 0.5;
+
+      vec3 col;
+      if (h < 0.5) {
+        float t = smoothstep(0.0, 0.5, h);
+        col = mix(uBotColor, uMidColor, pow(t, 1.25));
+      } else {
+        float t = smoothstep(0.5, 1.0, h);
+        col = mix(uMidColor, uTopColor, pow(t, 0.8));
+      }
+
+      float topHot = pow(max(0.0, vHeightNorm), 5.5);
+      float botHot = pow(max(0.0, -vHeightNorm), 5.5);
+      col = mix(col, uTopHotColor, topHot * 0.82);
+      col = mix(col, uBotHotColor, botHot * 0.85);
+
+      col = mix(col, vec3(1.0, 0.96, 0.92), clamp(vHighlight * 0.45, 0.0, 0.75));
+
+      float baseInterior = 0.025;
+      float rimVisibility = pow(vFresnel, 1.15) * 0.92;
+      float interactiveVisibility = vHighlight * 0.68;
+      float poleVisibility = vPoleHotspot * 0.75;
+
+      float alpha = (baseInterior + rimVisibility + interactiveVisibility + poleVisibility)
+                    * radialAlpha
+                    * vFilament
+                    * uGlowIntensity;
+
+      alpha = clamp(alpha, 0.0, 0.95);
+
+      gl_FragColor = vec4(col * (1.0 + vPoleHotspot * 0.6 + vHighlight * 0.4), alpha);
+    }
+  </script>
+
+  <script>
+    (function () {
+      // =========================================================================
+      // 1. PLASMA ORB CONFIGURATION & PRESETS
+      // =========================================================================
+      const PRESETS = {
+        thermal: {
+          topColor: new THREE.Color('#ff4518'),
+          midColor: new THREE.Color('#7c2ae8'),
+          botColor: new THREE.Color('#1e6bff'),
+          topHotColor: new THREE.Color('#ffd29d'),
+          botHotColor: new THREE.Color('#9be2ff')
+        },
+        nebula: {
+          topColor: new THREE.Color('#ff2a85'),
+          midColor: new THREE.Color('#6930c3'),
+          botColor: new THREE.Color('#00d4ff'),
+          topHotColor: new THREE.Color('#ffc2e2'),
+          botHotColor: new THREE.Color('#b8f8ff')
+        },
+        solar: {
+          topColor: new THREE.Color('#ffbe0b'),
+          midColor: new THREE.Color('#fb5607'),
+          botColor: new THREE.Color('#8338ec'),
+          topHotColor: new THREE.Color('#fff3b0'),
+          botHotColor: new THREE.Color('#e0aaff')
+        }
+      };
+
+      const state = {
+        preset: 'thermal',
+        noiseAmp: 1.0,
+        forceStrength: 1.0,
+        forceRadius: 0.48,
+        glowIntensity: 1.0,
+        autoRotate: true,
+        forceDirection: 1.0,
+        isListening: false,
+        isProcessing: false,
+        isMuted: false,
+        attachedFile: null
+      };
+
+      // =========================================================================
+      // 2. THREE.JS SCENE, CAMERA & RENDERER
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        100
+      );
+      camera.position.set(0, 0, 4.55);
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      container.appendChild(renderer.domElement);
+
+      // =========================================================================
+      // 3. PARTICLE SPHERE GEOMETRY & CUSTOM SHADER MATERIAL (52,260 PARTICLES)
+      // =========================================================================
+      const orbGroup = new THREE.Group();
+      scene.add(orbGroup);
+
+      const lonSegments = 260;
+      const latSegments = 200;
+      const particleCount = (lonSegments + 1) * (latSegments + 1);
+
+      const positions = new Float32Array(particleCount * 3);
+      const sphereUVs = new Float32Array(particleCount * 2);
+      const randoms = new Float32Array(particleCount);
+
+      let ptr = 0;
+      let uvPtr = 0;
+      let randPtr = 0;
+
+      for (let lat = 0; lat <= latSegments; lat++) {
+        const v = lat / latSegments;
+        const theta = v * Math.PI;
+        const sinTheta = Math.sin(theta);
+        const cosTheta = Math.cos(theta);
+
+        for (let lon = 0; lon <= lonSegments; lon++) {
+          const u = lon / lonSegments;
+          const phi = u * Math.PI * 2;
+
+          const x = sinTheta * Math.cos(phi);
+          const y = cosTheta;
+          const z = sinTheta * Math.sin(phi);
+
+          positions[ptr++] = x;
+          positions[ptr++] = y;
+          positions[ptr++] = z;
+
+          sphereUVs[uvPtr++] = u;
+          sphereUVs[uvPtr++] = v;
+
+          randoms[randPtr++] = Math.random();
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('aSphereUV', new THREE.BufferAttribute(sphereUVs, 2));
+      geometry.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 1));
+
+      const TRAIL_LEN = 8;
+      const trailPositions = [];
+      const trailStrengths = new Float32Array(TRAIL_LEN);
+      for (let i = 0; i < TRAIL_LEN; i++) {
+        trailPositions.push(new THREE.Vector3(0, 0, 1));
+        trailStrengths[i] = 0.0;
+      }
+
+      const activeColors = PRESETS[state.preset];
+
+      const uniforms = {
+        uTime: { value: 0 },
+        uNoiseAmp: { value: state.noiseAmp },
+        uPointSize: { value: 2.95 },
+        uPixelRatio: { value: renderer.getPixelRatio() },
+        uVoiceEnergy: { value: 0.0 },
+        uTrailPos: { value: trailPositions },
+        uTrailStrength: { value: trailStrengths },
+        uForceStrength: { value: state.forceStrength },
+        uForceRadius: { value: state.forceRadius },
+        uForceDirection: { value: state.forceDirection },
+        uPulseOrigin: { value: new THREE.Vector3(0, 1, 0) },
+        uPulseTime: { value: 10.0 },
+        uPulseAmp: { value: 0.0 },
+        uTopColor: { value: activeColors.topColor.clone() },
+        uMidColor: { value: activeColors.midColor.clone() },
+        uBotColor: { value: activeColors.botColor.clone() },
+        uTopHotColor: { value: activeColors.topHotColor.clone() },
+        uBotHotColor: { value: activeColors.botHotColor.clone() },
+        uGlowIntensity: { value: state.glowIntensity }
+      };
+
+      const material = new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: document.getElementById('vertexShader').textContent,
+        fragmentShader: document.getElementById('fragmentShader').textContent,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const plasmaOrb = new THREE.Points(geometry, material);
+      orbGroup.add(plasmaOrb);
+
+      // =========================================================================
+      // 4. RESPONSIVE STAGE CENTERING (SHIFTS LEFT ON DESKTOP TO BALANCE DOCK)
+      // =========================================================================
+      function updateStageLayout() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        camera.aspect = width / height;
+
+        // Offset orb slightly left on desktop and position camera at z=4.55 (~24% smaller, balanced medium+ scale)
+        if (width >= 1024) {
+          const dockShare = 412 / width;
+          orbGroup.position.x = -dockShare * 1.55;
+          orbGroup.position.y = 0.08;
+          camera.position.z = 4.55;
+        } else {
+          orbGroup.position.x = 0;
+          orbGroup.position.y = 0.14;
+          camera.position.z = camera.aspect < 0.85 ? 4.65 / (camera.aspect * 1.15) : 4.55;
+        }
+
+        camera.updateProjectionMatrix();
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        uniforms.uPixelRatio.value = renderer.getPixelRatio();
+      }
+      updateStageLayout();
+      window.addEventListener('resize', updateStageLayout);
+
+      // =========================================================================
+      // 5. RAYCASTING, CURSOR SCULPTING & ORBIT ROTATION
+      // =========================================================================
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2(-99, -99);
+      const hitSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1.05);
+      const hitPoint = new THREE.Vector3();
+
+      let isPointerOnOrb = false;
+      let isDragging = false;
+      let dragDistance = 0;
+      let prevPointer = { x: 0, y: 0 };
+      let rotVelocity = { x: 0, y: 0 };
+      let trailTimer = 0;
+
+      function updatePointerHit(clientX, clientY) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+        hitSphere.center.copy(orbGroup.position);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hit = raycaster.ray.intersectSphere(hitSphere, hitPoint);
+        if (hit) {
+          isPointerOnOrb = true;
+          const localHit = orbGroup.worldToLocal(hitPoint.clone()).normalize();
+          trailPositions[0].copy(localHit);
+          trailStrengths[0] = Math.min(1.0, trailStrengths[0] + 0.35);
+        } else {
+          isPointerOnOrb = false;
+        }
+      }
+
+      function triggerPulse(localOrigin) {
+        uniforms.uPulseOrigin.value.copy(localOrigin || new THREE.Vector3(0, 1, 0));
+        uniforms.uPulseTime.value = 0.0;
+        uniforms.uPulseAmp.value = 1.15;
+      }
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        dragDistance = 0;
+        prevPointer = { x: e.clientX, y: e.clientY };
+        updatePointerHit(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        updatePointerHit(e.clientX, e.clientY);
+        if (isDragging) {
+          const dx = e.clientX - prevPointer.x;
+          const dy = e.clientY - prevPointer.y;
+          dragDistance += Math.hypot(dx, dy);
+          rotVelocity.y = dx * 0.0045;
+          rotVelocity.x = dy * 0.0045;
+          orbGroup.rotation.y += rotVelocity.y;
+          orbGroup.rotation.x += rotVelocity.x;
+          prevPointer = { x: e.clientX, y: e.clientY };
+        }
+      });
+
+      window.addEventListener('pointerup', () => {
+        if (isDragging && dragDistance < 6) {
+          triggerPulse(isPointerOnOrb ? trailPositions[0].clone() : new THREE.Vector3(0, 1, 0));
+        }
+        isDragging = false;
+      });
+
+      // =========================================================================
+      // 6. HUD CONTROLS, CONVERSATION DOCK & TELEMETRY INTERACTIONS
+      // =========================================================================
+      const orbControlsDrawer = document.getElementById('orbControlsDrawer');
+      const settingsModal = document.getElementById('settingsModal');
+      const conversationDock = document.getElementById('conversationDock');
+
+      document.getElementById('btnOrbControls').addEventListener('click', () => {
+        orbControlsDrawer.classList.toggle('panel-closed');
+      });
+      document.getElementById('closeOrbControlsBtn').addEventListener('click', () => {
+        orbControlsDrawer.classList.add('panel-closed');
+      });
+
+      document.getElementById('btnSettings').addEventListener('click', () => {
+        settingsModal.classList.remove('panel-closed');
+      });
+      document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+        settingsModal.classList.add('panel-closed');
+      });
+      document.getElementById('doneSettingsBtn').addEventListener('click', () => {
+        settingsModal.classList.add('panel-closed');
+      });
+
+      document.getElementById('btnMobileChat').addEventListener('click', () => {
+        conversationDock.classList.remove('translate-x-[110%]');
+      });
+      document.getElementById('closeMobileChatBtn').addEventListener('click', () => {
+        conversationDock.classList.add('translate-x-[110%]');
+      });
+
+      document.getElementById('toggleGridCheckbox').addEventListener('change', (e) => {
+        document.querySelector('.dot-grid-overlay').style.opacity = e.target.checked ? '1' : '0';
+      });
+
+      // Spectrum Preset Buttons
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.preset-btn').forEach((b) => {
+            b.classList.remove('active', 'border-white/25', 'bg-white/10', 'text-white');
+            b.classList.add('border-white/10', 'bg-white/5', 'text-white/70');
+          });
+          btn.classList.add('active', 'border-white/25', 'bg-white/10', 'text-white');
+          btn.classList.remove('border-white/10', 'bg-white/5', 'text-white/70');
+
+          state.preset = btn.dataset.preset;
+          const colors = PRESETS[state.preset];
+          uniforms.uTopColor.value.copy(colors.topColor);
+          uniforms.uMidColor.value.copy(colors.midColor);
+          uniforms.uBotColor.value.copy(colors.botColor);
+          uniforms.uTopHotColor.value.copy(colors.topHotColor);
+          uniforms.uBotHotColor.value.copy(colors.botHotColor);
+          triggerPulse(new THREE.Vector3(0, 1, 0));
+        });
+      });
+
+      // Sliders & Toggles
+      const bindSlider = (id, valId, key, uniformKey) => {
+        const el = document.getElementById(id);
+        const label = document.getElementById(valId);
+        el.addEventListener('input', () => {
+          const v = parseFloat(el.value);
+          state[key] = v;
+          uniforms[uniformKey].value = v;
+          label.textContent = v.toFixed(2);
+        });
+      };
+      bindSlider('sliderNoise', 'valNoise', 'noiseAmp', 'uNoiseAmp');
+      bindSlider('sliderForce', 'valForce', 'forceStrength', 'uForceStrength');
+      bindSlider('sliderRadius', 'valRadius', 'forceRadius', 'uForceRadius');
+      bindSlider('sliderGlow', 'valGlow', 'glowIntensity', 'uGlowIntensity');
+
+      document.getElementById('toggleAutoRotate').addEventListener('click', () => {
+        state.autoRotate = !state.autoRotate;
+        const dot = document.getElementById('autoRotateDot');
+        dot.className = state.autoRotate
+          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]'
+          : 'w-2 h-2 rounded-full bg-white/25';
+      });
+
+      document.getElementById('toggleForceMode').addEventListener('click', () => {
+        state.forceDirection *= -1.0;
+        uniforms.uForceDirection.value = state.forceDirection;
+        document.getElementById('forceModeLabel').textContent =
+          state.forceDirection > 0 ? 'Repel + Wave' : 'Attract + Dip';
+      });
+
+      document.getElementById('resetOrbBtn').addEventListener('click', () => {
+        state.noiseAmp = 1.0;
+        state.forceStrength = 1.0;
+        state.forceRadius = 0.48;
+        state.glowIntensity = 1.0;
+        state.forceDirection = 1.0;
+        state.autoRotate = true;
+
+        document.getElementById('sliderNoise').value = '1.0';
+        document.getElementById('valNoise').textContent = '1.00';
+        document.getElementById('sliderForce').value = '1.0';
+        document.getElementById('valForce').textContent = '1.00';
+        document.getElementById('sliderRadius').value = '0.48';
+        document.getElementById('valRadius').textContent = '0.48';
+        document.getElementById('sliderGlow').value = '1.0';
+        document.getElementById('valGlow').textContent = '1.00';
+        document.getElementById('forceModeLabel').textContent = 'Repel + Wave';
+        document.getElementById('autoRotateDot').className =
+          'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+
+        uniforms.uNoiseAmp.value = 1.0;
+        uniforms.uForceStrength.value = 1.0;
+        uniforms.uForceRadius.value = 0.48;
+        uniforms.uGlowIntensity.value = 1.0;
+        uniforms.uForceDirection.value = 1.0;
+        triggerPulse(new THREE.Vector3(0, 1, 0));
+      });
+
+      // Orb Status Pill Updater
+      const orbStatusText = document.getElementById('orbStatusText');
+      const orbStatusDot = document.getElementById('orbStatusDot');
+      function setOrbStatus(label, mode = 'ready') {
+        orbStatusText.textContent = label;
+        if (mode === 'listening') {
+          orbStatusDot.className = 'w-2 h-2 rounded-full bg-orange-400 shadow-[0_0_10px_#fb923c] animate-ping';
+        } else if (mode === 'processing') {
+          orbStatusDot.className = 'w-2 h-2 rounded-full bg-violet-400 shadow-[0_0_10px_#a78bfa] animate-pulse';
+        } else {
+          orbStatusDot.className = 'w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]';
+        }
+      }
+
+      // Mic / Mute Toggle (F4)
+      function toggleMicState() {
+        state.isListening = !state.isListening;
+        state.isMuted = !state.isListening;
+        const eqBars = document.getElementById('micEqBars');
+        const micLabel = document.getElementById('micStatusLabel');
+        const kbdMuteLabel = document.getElementById('kbdMuteLabel');
+
+        if (state.isListening) {
+          eqBars.classList.add('listening-active');
+          micLabel.textContent = 'Listening active';
+          kbdMuteLabel.textContent = 'Unmute';
+          setOrbStatus('LISTENING FOR VOICE', 'listening');
+        } else {
+          eqBars.classList.remove('listening-active');
+          micLabel.textContent = 'Microphone enabled';
+          kbdMuteLabel.textContent = 'Mute';
+          setOrbStatus('READY WHEN YOU ARE', 'ready');
+        }
+      }
+
+      document.getElementById('micToggleBtn').addEventListener('click', toggleMicState);
+      document.getElementById('kbdMuteBtn').addEventListener('click', toggleMicState);
+
+      document.getElementById('kbdFullscreenBtn').addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen().catch(() => {});
+        }
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'F4') {
+          e.preventDefault();
+          toggleMicState();
+        } else if (e.key === 'Escape') {
+          state.isProcessing = false;
+          setOrbStatus('READY WHEN YOU ARE', 'ready');
+          orbControlsDrawer.classList.add('panel-closed');
+          settingsModal.classList.add('panel-closed');
+        }
+      });
+
+      // File Attachment & Drag-and-Drop
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('fileInput');
+      const filePreviewChip = document.getElementById('filePreviewChip');
+
+      function attachFile(file) {
+        if (!file) return;
+        state.attachedFile = file;
+        document.getElementById('fileNameText').textContent = file.name;
+        document.getElementById('fileSizeText').textContent = `(${Math.max(1, Math.round(file.size / 1024))} KB)`;
+        filePreviewChip.classList.remove('hidden');
+        filePreviewChip.classList.add('flex');
+      }
+
+      fileInput.addEventListener('change', (e) => attachFile(e.target.files[0]));
+      document.getElementById('removeFileBtn').addEventListener('click', () => {
+        state.attachedFile = null;
+        fileInput.value = '';
+        filePreviewChip.classList.add('hidden');
+        filePreviewChip.classList.remove('flex');
+      });
+
+      ['dragenter', 'dragover'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.add('drop-zone-active');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('drop-zone-active');
+        });
+      });
+      dropZone.addEventListener('drop', (e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          attachFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      // Conversation Messaging Engine
+      const chatMessages = document.getElementById('chatMessages');
+      const commandForm = document.getElementById('commandForm');
+      const commandInput = document.getElementById('commandInput');
+      let responseTimer = null;
+
+      function appendMessage(role, text, attachmentName = null) {
+        const wrapper = document.createElement('div');
+        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        if (role === 'user') {
+          wrapper.className = 'msg-enter flex flex-col items-end gap-1 max-w-[90%] self-end';
+          wrapper.innerHTML = `
+            <span class="font-mono-tech text-[10px] text-white/35 px-1">YOU · ${timeStr}</span>
+            <div class="rounded-2xl rounded-tr-md bg-gradient-to-tr from-orange-500/20 via-violet-500/20 to-cyan-500/20 border border-white/15 px-4 py-2.5 text-[13.5px] leading-relaxed text-white">
+              ${attachmentName ? `<div class="font-mono-tech text-[11px] text-cyan-300 mb-1">📎 ${attachmentName}</div>` : ''}
+              <div>${text}</div>
+            </div>
+          `;
+        } else {
+          wrapper.className = 'msg-enter flex flex-col gap-1.5 max-w-[92%]';
+          wrapper.innerHTML = `
+            <div class="flex items-center gap-2 px-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-gradient-to-r from-orange-400 to-cyan-400"></span>
+              <span class="font-mono-tech text-[10px] font-semibold tracking-wider text-white/60">JARVIS_DIMO</span>
+              <span class="font-mono-tech text-[10px] text-white/30">${timeStr}</span>
+            </div>
+            <div class="rounded-2xl rounded-tl-md bg-white/[0.045] border border-white/[0.08] px-4 py-3 text-[13.5px] leading-relaxed text-white/90">
+              ${text}
+            </div>
+          `;
+        }
+
+        chatMessages.appendChild(wrapper);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+
+      function generateJarvisReply(prompt, file) {
+        const lower = prompt.toLowerCase();
+        if (file) {
+          return `Ingested <span class="text-cyan-300 font-mono-tech">${file.name}</span> into neural context. Structure verified—ready for deep extraction or summary queries.`;
+        }
+        if (lower.includes('schedule') || lower.includes('plan my')) {
+          return `Let's structure your day: share your top 3 tasks or meetings, and I'll organize them into focused time blocks with breaks.`;
+        }
+        if (lower.includes('weather') || lower.includes('wear')) {
+          return `Checking local conditions—light layers work best for evening temperature drops. Tell me if you're heading outdoors or commuting for tailored advice.`;
+        }
+        if (lower.includes('summarize') || lower.includes('notes')) {
+          return `Paste your rough notes or drop a file below, and I'll extract the key takeaways and next action items cleanly.`;
+        }
+        if (lower.includes('focus') || lower.includes('timer')) {
+          triggerPulse(new THREE.Vector3(0, 1, 0));
+          return `25-minute deep focus block initiated. Notifications minimized—tell me what single task you're locking in on.`;
+        }
+        if (lower.includes('email') || lower.includes('draft')) {
+          return `Ready to draft. Who is the email for, and what's the main point or deadline you want to communicate?`;
+        }
+        if (lower.includes('diagnostic')) {
+          return `All subsystems nominal: 52,260 plasma shader nodes active at 60 FPS, thermal load steady at ${document.getElementById('telTempVal').textContent}, and neural latency under 14ms.`;
+        }
+        return `Command acknowledged: "${prompt}". Neural core synchronized and awaiting your next directive.`;
+      }
+
+      function handleCommandSubmit(text) {
+        const clean = text.trim();
+        if (!clean && !state.attachedFile) return;
+
+        const fileSnapshot = state.attachedFile;
+        appendMessage('user', clean || 'Analyze attached file', fileSnapshot ? fileSnapshot.name : null);
+
+        commandInput.value = '';
+        state.attachedFile = null;
+        fileInput.value = '';
+        filePreviewChip.classList.add('hidden');
+        filePreviewChip.classList.remove('flex');
+
+        state.isProcessing = true;
+        setOrbStatus('PROCESSING DIRECTIVE', 'processing');
+        triggerPulse(new THREE.Vector3(0, -1, 0));
+
+        clearTimeout(responseTimer);
+        responseTimer = setTimeout(() => {
+          const reply = generateJarvisReply(clean, fileSnapshot);
+          appendMessage('jarvis', reply);
+          state.isProcessing = false;
+          setOrbStatus(state.isListening ? 'LISTENING FOR VOICE' : 'READY WHEN YOU ARE', state.isListening ? 'listening' : 'ready');
+          triggerPulse(new THREE.Vector3(0, 1, 0));
+        }, 650);
+      }
+
+      commandForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        handleCommandSubmit(commandInput.value);
+      });
+
+      document.querySelectorAll('.quick-chip').forEach((chip) => {
+        chip.addEventListener('click', () => handleCommandSubmit(chip.dataset.prompt));
+      });
+
+      document.getElementById('clearChatBtn').addEventListener('click', () => {
+        chatMessages.innerHTML = '';
+        appendMessage('jarvis', 'Conversation buffer cleared. Ready when you are.');
+      });
+
+      document.getElementById('stopResponseBtn').addEventListener('click', () => {
+        clearTimeout(responseTimer);
+        state.isProcessing = false;
+        setOrbStatus('READY WHEN YOU ARE', 'ready');
+      });
+
+      // Live Hardware Telemetry Simulation
+      setInterval(() => {
+        const cpu = Math.floor(3 + Math.random() * 9);
+        const mem = Math.floor(56 + Math.random() * 6);
+        const gpu = Math.floor(15 + Math.random() * 11);
+        const net = Math.floor(12 + Math.random() * 28);
+        const temp = Math.floor(40 + Math.random() * 5);
+
+        document.getElementById('telCpuVal').textContent = `${cpu}%`;
+        document.getElementById('telCpuBar').style.width = `${cpu}%`;
+
+        document.getElementById('telMemVal').textContent = `${mem}%`;
+        document.getElementById('telMemBar').style.width = `${mem}%`;
+
+        document.getElementById('telGpuVal').textContent = `${gpu}%`;
+        document.getElementById('telGpuBar').style.width = `${gpu}%`;
+
+        document.getElementById('telNetVal').textContent = `${net}KB/s`;
+        document.getElementById('telNetBar').style.width = `${Math.min(100, net * 1.6)}%`;
+
+        document.getElementById('telTempVal').textContent = `${temp}°C`;
+        document.getElementById('telTempBar').style.width = `${temp}%`;
+      }, 2200);
+
+      // =========================================================================
+      // 7. MAIN ANIMATION LOOP
+      // =========================================================================
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const elapsed = clock.getElapsedTime();
+        uniforms.uTime.value = elapsed;
+
+        // Smooth voice energy envelope
+        const targetEnergy = state.isProcessing ? 0.85 : state.isListening ? 0.55 : 0.0;
+        uniforms.uVoiceEnergy.value += (targetEnergy - uniforms.uVoiceEnergy.value) * 0.08;
+
+        // Decay shockwave pulse
+        if (uniforms.uPulseAmp.value > 0.001) {
+          uniforms.uPulseTime.value += dt;
+          uniforms.uPulseAmp.value *= 0.965;
+        }
+
+        // Shift and decay cursor trail ring buffer
+        trailTimer += dt;
+        if (trailTimer > 0.025) {
+          trailTimer = 0;
+          for (let i = TRAIL_LEN - 1; i > 0; i--) {
+            trailPositions[i].copy(trailPositions[i - 1]);
+            trailStrengths[i] = trailStrengths[i - 1] * 0.88;
+          }
+          if (!isPointerOnOrb) {
+            trailStrengths[0] *= 0.84;
+          }
+        }
+
+        // Auto-orbit & inertia
+        if (!isDragging) {
+          if (state.autoRotate) {
+            orbGroup.rotation.y += dt * 0.16;
+          }
+          orbGroup.rotation.y += rotVelocity.y;
+          orbGroup.rotation.x += rotVelocity.x;
+          rotVelocity.x *= 0.92;
+          rotVelocity.y *= 0.92;
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      animate();
+    })();
+  </script>
+</body>
+</html>

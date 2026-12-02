@@ -315,20 +315,55 @@ class DefaultOllamaChatClient:
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]] = None,
         timeout: Optional[float] = None,
+        *,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[Any] = None,
     ) -> Dict[str, Any]:
+        import json
         import requests
 
         endpoint = f"{self._host}/api/chat"
         payload: Dict[str, Any] = {
             "model": self._model,
             "messages": messages,
-            "stream": False,
+            "stream": bool(stream_callback is not None),
             "options": {"num_predict": 400},
         }
         if tools:
             payload["tools"] = tools
 
         t = timeout or self._timeout
+        if stream_callback is not None:
+            chunks: List[str] = []
+            tool_calls: List[Dict[str, Any]] = []
+            with requests.post(endpoint, json=payload, timeout=t, stream=True) as resp:
+                resp.raise_for_status()
+                for raw_line in resp.iter_lines(decode_unicode=True):
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    if not raw_line:
+                        continue
+                    try:
+                        data = json.loads(raw_line)
+                    except ValueError:
+                        continue
+                    msg = data.get("message") or {}
+                    chunk = msg.get("content") or ""
+                    if chunk:
+                        chunks.append(chunk)
+                        try:
+                            stream_callback(chunk)
+                        except Exception:
+                            pass
+                    if msg.get("tool_calls"):
+                        tool_calls.extend(msg.get("tool_calls") or [])
+                    if data.get("done"):
+                        break
+            return {
+                "content": "".join(chunks).strip(),
+                "tool_calls": tool_calls,
+            }
+
         resp = requests.post(endpoint, json=payload, timeout=t)
         resp.raise_for_status()
         data = resp.json()
@@ -388,6 +423,9 @@ class LocalTurnCoordinator:
         conversation_history: Optional[List[Dict[str, Any]]] = None,
         tool_declarations: Optional[List[Dict[str, Any]]] = None,
         system_prompt: Optional[str] = None,
+        dispatcher: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[Any] = None,
     ) -> LocalTurnResult:
         """
         Execute one complete user turn through the local model with optional tool calling.
@@ -401,6 +439,7 @@ class LocalTurnCoordinator:
         Returns:
             LocalTurnResult with status, final content, executed tool calls, and updated history.
         """
+        turn_dispatcher = dispatcher or self._dispatcher
         # 1. Enforce strict endpoint locality check
         if not is_local_endpoint(self._host):
             return LocalTurnResult(
@@ -454,12 +493,40 @@ class LocalTurnCoordinator:
             round_idx += 1
 
             # Request inference from local model
-            try:
-                resp = self._llm_client.chat(
-                    messages=messages,
-                    tools=ollama_tools if ollama_tools else None,
-                    timeout=self._request_timeout,
+            if cancel_event is not None and cancel_event.is_set():
+                return LocalTurnResult(
+                    ok=False,
+                    response_text="Request cancelled.",
+                    error="cancelled",
                 )
+            try:
+                import inspect as _inspect
+
+                _chat_kwargs: Dict[str, Any] = {
+                    "messages": messages,
+                    "tools": ollama_tools if ollama_tools else None,
+                    "timeout": self._request_timeout,
+                }
+                try:
+                    _sig = _inspect.signature(self._llm_client.chat)
+                    _has_kw = any(
+                        p.kind == _inspect.Parameter.VAR_KEYWORD
+                        for p in _sig.parameters.values()
+                    )
+                    if stream_callback is not None and (_has_kw or "stream_callback" in _sig.parameters):
+                        _chat_kwargs["stream_callback"] = stream_callback
+                    if cancel_event is not None and (_has_kw or "cancel_event" in _sig.parameters):
+                        _chat_kwargs["cancel_event"] = cancel_event
+                except (TypeError, ValueError):
+                    pass
+
+                resp = self._llm_client.chat(**_chat_kwargs)
+                if cancel_event is not None and cancel_event.is_set():
+                    return LocalTurnResult(
+                        ok=False,
+                        response_text="Request cancelled.",
+                        error="cancelled",
+                    )
             except Exception as e:
                 is_timeout = "timeout" in type(e).__name__.lower() or "timeout" in str(e).lower()
                 status = TurnStatus.TIMEOUT if is_timeout else TurnStatus.PROVIDER_ERROR
@@ -578,7 +645,7 @@ class LocalTurnCoordinator:
 
                 # C. Dispatch through injected Mark-LV dispatcher
                 try:
-                    raw_res = self._dispatcher(call_name, parsed_args)
+                    raw_res = turn_dispatcher(call_name, parsed_args)
                     res_str = str(raw_res) if raw_res is not None else "Done."
 
                     if "[CONFIRMATION_PENDING]" in res_str:

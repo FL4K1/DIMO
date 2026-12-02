@@ -270,9 +270,10 @@ class GeminiTranscriber:
             # Strictly configure speech-to-text ONLY with response_modalities=["TEXT"]
             live_config = types.LiveConnectConfig(
                 response_modalities=["TEXT"],
-                input_audio_transcription=types.AudioTranscriptionConfig(
-                    language_codes=[],
-                ),
+                # The current google-genai SDK exposes no transcription
+                # configuration fields. An empty config preserves automatic
+                # language detection without passing a rejected legacy field.
+                input_audio_transcription=types.AudioTranscriptionConfig(),
             )
 
             session_done = asyncio.Event()
